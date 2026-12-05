@@ -1,0 +1,1725 @@
+{
+ "prompts": [
+  {
+   "name": "full, tools, intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": true,
+   "intro": true,
+   "want": "System: Default style: compact, verb-first (\"Read file. No match. Edit section X.\"), no preambles or status summaries; go straight to the next action, tool call, or finding. Keep code, file paths and quoted data exact. This is only a default: whenever the user asks for a format, length, language, report or explanation, the user wins — obey them exactly.\n\nSystem: These are your tools for this session, called through the \"opencode\" MCP server: read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, and any MCP tools. Use them.\nDo NOT use your own built-in tools: run_command, read_file, view_file, write_to_file, edit_file, replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, run_workflow, manage_task. If a built-in tool seems easier, that is not a reason to use it — call the matching opencode tool instead (read_file -> read, run_command -> shell).\nIf an opencode tool is missing, unavailable, or refuses access, say exactly which tool and why and report the blocker. Do not substitute a built-in tool to work around it, and do not claim something was verified when a tool could not run.\n\nSystem: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, no tools, intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": false,
+   "intro": true,
+   "want": "System: Default style: compact, verb-first (\"Read file. No match. Edit section X.\"), no preambles or status summaries; go straight to the next action, tool call, or finding. Keep code, file paths and quoted data exact. This is only a default: whenever the user asks for a format, length, language, report or explanation, the user wins — obey them exactly.\n\nSystem: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, delta (no intro)",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": false,
+   "intro": false,
+   "want": "System: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, tools, no intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": true,
+   "intro": false,
+   "want": "System: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "empty",
+   "msgs": "[]",
+   "hasTools": false,
+   "intro": true,
+   "want": "System: Default style: compact, verb-first (\"Read file. No match. Edit section X.\"), no preambles or status summaries; go straight to the next action, tool call, or finding. Keep code, file paths and quoted data exact. This is only a default: whenever the user asks for a format, length, language, report or explanation, the user wins — obey them exactly."
+  },
+  {
+   "name": "empty, tools",
+   "msgs": "[]",
+   "hasTools": true,
+   "intro": true,
+   "want": "System: Default style: compact, verb-first (\"Read file. No match. Edit section X.\"), no preambles or status summaries; go straight to the next action, tool call, or finding. Keep code, file paths and quoted data exact. This is only a default: whenever the user asks for a format, length, language, report or explanation, the user wins — obey them exactly.\n\nSystem: These are your tools for this session, called through the \"opencode\" MCP server: read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, and any MCP tools. Use them.\nDo NOT use your own built-in tools: run_command, read_file, view_file, write_to_file, edit_file, replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, run_workflow, manage_task. If a built-in tool seems easier, that is not a reason to use it — call the matching opencode tool instead (read_file -> read, run_command -> shell).\nIf an opencode tool is missing, unavailable, or refuses access, say exactly which tool and why and report the blocker. Do not substitute a built-in tool to work around it, and do not claim something was verified when a tool could not run."
+  },
+  {
+   "name": "images",
+   "msgs": "[{\"role\":\"user\",\"content\":[\"see: \",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\"}},{\"type\":\"image_url\",\"image_url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,/9j/4AAQ\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://x/y.png\"}},{\"type\":\"image_url\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}}]}]",
+   "hasTools": false,
+   "intro": false,
+   "want": "User: see: \n[Attached image: {IMG}/c7a9c45fd419815a.png — open it with read_file]\n\n[Attached image: {IMG}/c7a9c45fd419815a.png — open it with read_file]\n\n[Attached image: {IMG}/d24811c7e8af2a4c.jpg — open it with read_file]\n\n[Attached image: {IMG}/9ed5d9c55c348ab8.svg — open it with read_file]\n\n[Image: https://x/y.png]\n\n[Image: ]\n\n[Image: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz]\n"
+  }
+ ],
+ "promptsNoCaveman": [
+  {
+   "name": "full, tools, intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": true,
+   "intro": true,
+   "want": "System: These are your tools for this session, called through the \"opencode\" MCP server: read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, and any MCP tools. Use them.\nDo NOT use your own built-in tools: run_command, read_file, view_file, write_to_file, edit_file, replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, run_workflow, manage_task. If a built-in tool seems easier, that is not a reason to use it — call the matching opencode tool instead (read_file -> read, run_command -> shell).\nIf an opencode tool is missing, unavailable, or refuses access, say exactly which tool and why and report the blocker. Do not substitute a built-in tool to work around it, and do not claim something was verified when a tool could not run.\n\nSystem: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, no tools, intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": false,
+   "intro": true,
+   "want": "System: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, delta (no intro)",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": false,
+   "intro": false,
+   "want": "System: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "full, tools, no intro",
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "hasTools": true,
+   "intro": false,
+   "want": "System: S1\n\nSystem: D1\n\nUser: U1\n\nAssistant: A1\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nAssistant called tool noargs with {}\n\nAssistant called tool emptyargs with {}\n\nAssistant called tool undefined with {}\n\nAssistant called tool read with {\"path\":\"/a\"}\n\nTool result: R1\n\nTool result: P1P2\n\nTool result: \n\nUser: xy5"
+  },
+  {
+   "name": "empty",
+   "msgs": "[]",
+   "hasTools": false,
+   "intro": true,
+   "want": ""
+  },
+  {
+   "name": "empty, tools",
+   "msgs": "[]",
+   "hasTools": true,
+   "intro": true,
+   "want": "System: These are your tools for this session, called through the \"opencode\" MCP server: read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, and any MCP tools. Use them.\nDo NOT use your own built-in tools: run_command, read_file, view_file, write_to_file, edit_file, replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, run_workflow, manage_task. If a built-in tool seems easier, that is not a reason to use it — call the matching opencode tool instead (read_file -> read, run_command -> shell).\nIf an opencode tool is missing, unavailable, or refuses access, say exactly which tool and why and report the blocker. Do not substitute a built-in tool to work around it, and do not claim something was verified when a tool could not run."
+  },
+  {
+   "name": "images",
+   "msgs": "[{\"role\":\"user\",\"content\":[\"see: \",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\"}},{\"type\":\"image_url\",\"image_url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,/9j/4AAQ\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://x/y.png\"}},{\"type\":\"image_url\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}}]}]",
+   "hasTools": false,
+   "intro": false,
+   "want": "User: see: \n[Attached image: {IMG}/c7a9c45fd419815a.png — open it with read_file]\n\n[Attached image: {IMG}/c7a9c45fd419815a.png — open it with read_file]\n\n[Attached image: {IMG}/d24811c7e8af2a4c.jpg — open it with read_file]\n\n[Attached image: {IMG}/9ed5d9c55c348ab8.svg — open it with read_file]\n\n[Image: https://x/y.png]\n\n[Image: ]\n\n[Image: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz]\n"
+  }
+ ],
+ "sysTexts": [
+  {
+   "msgs": "[{\"role\":\"system\",\"content\":\"S1\"},{\"role\":\"developer\",\"content\":\"D1\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":\"U1\"},{\"role\":\"user\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"A1\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"noargs\"}},{\"id\":\"c3\",\"function\":{\"name\":\"emptyargs\",\"arguments\":\"\"}},{\"id\":\"c4\"}]},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/a\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"R1\"},{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":[{\"type\":\"text\",\"text\":\"P1\"},{\"type\":\"text\",\"text\":\"P2\"}]},{\"role\":\"tool\",\"content\":\"\"},null,7,{\"role\":\"weird\",\"content\":\"zzz\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},\"y\",{\"type\":\"other\"},{\"type\":\"text\",\"text\":0},{\"type\":\"text\",\"text\":5},null,3]}]",
+   "sys": "S1\n\nD1\n\n",
+   "plain": 10
+  },
+  {
+   "msgs": "[{\"role\":\"system\",\"content\":\"a\"},{\"role\":\"system\",\"content\":\"\"},{\"role\":\"developer\",\"content\":\"b\"},{\"role\":\"user\",\"content\":\"u\"}]",
+   "sys": "a\n\n\n\nb",
+   "plain": 1
+  },
+  {
+   "msgs": "[]",
+   "sys": "",
+   "plain": 0
+  }
+ ],
+ "usages": [
+  {
+   "in": "{\"input_tokens\":10,\"output_tokens\":2,\"cache_read_tokens\":5,\"total_tokens\":17}",
+   "want": "{\"prompt_tokens\":15,\"completion_tokens\":2,\"total_tokens\":17,\"prompt_tokens_details\":{\"cached_tokens\":5}}"
+  },
+  {
+   "in": "{\"input_tokens\":10,\"output_tokens\":2}",
+   "want": "{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12,\"prompt_tokens_details\":{\"cached_tokens\":0}}"
+  },
+  {
+   "in": "{}",
+   "want": "{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0,\"prompt_tokens_details\":{\"cached_tokens\":0}}"
+  },
+  {
+   "in": "{\"output_tokens\":7}",
+   "want": "{\"prompt_tokens\":0,\"completion_tokens\":7,\"total_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":0}}"
+  },
+  {
+   "in": "{\"input_tokens\":4.5,\"output_tokens\":1e+21,\"cache_read_tokens\":0.25}",
+   "want": "{\"prompt_tokens\":4.75,\"completion_tokens\":1e+21,\"total_tokens\":1e+21,\"prompt_tokens_details\":{\"cached_tokens\":0.25}}"
+  },
+  {
+   "in": "{\"input_tokens\":-3,\"output_tokens\":null,\"cache_read_tokens\":2}",
+   "want": "{\"prompt_tokens\":-1,\"completion_tokens\":0,\"total_tokens\":-1,\"prompt_tokens_details\":{\"cached_tokens\":2}}"
+  },
+  {
+   "in": "{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50,\"total_tokens\":155}",
+   "want": "{\"prompt_tokens\":150,\"completion_tokens\":5,\"total_tokens\":155,\"prompt_tokens_details\":{\"cached_tokens\":50}}"
+  },
+  {
+   "in": "{\"cache_read_tokens\":1e-7}",
+   "want": "{\"prompt_tokens\":1e-7,\"completion_tokens\":0,\"total_tokens\":1e-7,\"prompt_tokens_details\":{\"cached_tokens\":1e-7}}"
+  }
+ ],
+ "sessions": [
+  {
+   "name": "extension skips the reply agy already holds",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"assistant\",\"content\":\"a2\"}]},{\"op\":\"find\",\"key\":\"other\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "c1 1 sys",
+    "c1 1 sys",
+    "none",
+    "none",
+    "c1 1 sys",
+    "none"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  },
+  {
+   "name": "edited earlier message",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"edited\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"edited\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]}]",
+   "results": [
+    "none",
+    "none",
+    "c1 1 sys",
+    "none"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  },
+  {
+   "name": "changed model",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m1\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m2\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m1\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "none",
+    "c1 1 sys"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  },
+  {
+   "name": "longest prefix wins",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "c2 1 sys",
+    "c1 1 sys"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c2,c1"
+   ],
+   "last": [
+    "k:c2,c1"
+   ]
+  },
+  {
+   "name": "equal length: newest conversation wins",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "c2 1 sys"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c2,c1"
+   ],
+   "last": [
+    "k:c2,c1"
+   ]
+  },
+  {
+   "name": "committing the same conversation replaces its entry",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"}]}]",
+   "results": [
+    "c1 1 sys",
+    "none"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  },
+  {
+   "name": "six conversations per session",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c3\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u3\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c4\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u4\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c5\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u5\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c6\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u6\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c7\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u7\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c8\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u8\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u3\"},{\"role\":\"assistant\",\"content\":\"a3\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u8\"},{\"role\":\"assistant\",\"content\":\"a8\"},{\"role\":\"user\",\"content\":\"u99\"}]}]",
+   "results": [
+    "none",
+    "none",
+    "c3 1 sys",
+    "c8 1 sys"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c8,c7,c6,c5,c4,c3"
+   ],
+   "last": [
+    "k:c8,c7,c6,c5,c4,c3"
+   ]
+  },
+  {
+   "name": "sixty-four sessions, least recently committed goes first",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k0\",\"conv\":\"c0\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u0\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k1\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k2\",\"conv\":\"c2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k3\",\"conv\":\"c3\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u3\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k4\",\"conv\":\"c4\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u4\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k5\",\"conv\":\"c5\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u5\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k6\",\"conv\":\"c6\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u6\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k7\",\"conv\":\"c7\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u7\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k8\",\"conv\":\"c8\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u8\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k9\",\"conv\":\"c9\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u9\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k10\",\"conv\":\"c10\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u10\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k11\",\"conv\":\"c11\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u11\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k12\",\"conv\":\"c12\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u12\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k13\",\"conv\":\"c13\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u13\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k14\",\"conv\":\"c14\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u14\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k15\",\"conv\":\"c15\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u15\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k16\",\"conv\":\"c16\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u16\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k17\",\"conv\":\"c17\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u17\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k18\",\"conv\":\"c18\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u18\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k19\",\"conv\":\"c19\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u19\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k20\",\"conv\":\"c20\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u20\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k21\",\"conv\":\"c21\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u21\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k22\",\"conv\":\"c22\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u22\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k23\",\"conv\":\"c23\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u23\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k24\",\"conv\":\"c24\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u24\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k25\",\"conv\":\"c25\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u25\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k26\",\"conv\":\"c26\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u26\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k27\",\"conv\":\"c27\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u27\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k28\",\"conv\":\"c28\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u28\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k29\",\"conv\":\"c29\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u29\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k30\",\"conv\":\"c30\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u30\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k31\",\"conv\":\"c31\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u31\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k32\",\"conv\":\"c32\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u32\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k33\",\"conv\":\"c33\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u33\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k34\",\"conv\":\"c34\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u34\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k35\",\"conv\":\"c35\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u35\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k36\",\"conv\":\"c36\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u36\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k37\",\"conv\":\"c37\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u37\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k38\",\"conv\":\"c38\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u38\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k39\",\"conv\":\"c39\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u39\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k40\",\"conv\":\"c40\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u40\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k41\",\"conv\":\"c41\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u41\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k42\",\"conv\":\"c42\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u42\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k43\",\"conv\":\"c43\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u43\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k44\",\"conv\":\"c44\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u44\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k45\",\"conv\":\"c45\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u45\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k46\",\"conv\":\"c46\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u46\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k47\",\"conv\":\"c47\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u47\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k48\",\"conv\":\"c48\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u48\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k49\",\"conv\":\"c49\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u49\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k50\",\"conv\":\"c50\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u50\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k51\",\"conv\":\"c51\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u51\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k52\",\"conv\":\"c52\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u52\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k53\",\"conv\":\"c53\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u53\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k54\",\"conv\":\"c54\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u54\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k55\",\"conv\":\"c55\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u55\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k56\",\"conv\":\"c56\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u56\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k57\",\"conv\":\"c57\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u57\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k58\",\"conv\":\"c58\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u58\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k59\",\"conv\":\"c59\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u59\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k60\",\"conv\":\"c60\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u60\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k61\",\"conv\":\"c61\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u61\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k62\",\"conv\":\"c62\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u62\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k63\",\"conv\":\"c63\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u63\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k0\",\"conv\":\"c0\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u0\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k64\",\"conv\":\"c64\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u64\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k0\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u0\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u99\"}]},{\"op\":\"find\",\"key\":\"k64\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u64\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u99\"}]}]",
+   "results": [
+    "c0 1 sys",
+    "none",
+    "c2 1 sys",
+    "c64 1 sys"
+   ],
+   "keys": 64,
+   "first": [
+    "k2:c2",
+    "k3:c3",
+    "k4:c4"
+   ],
+   "last": [
+    "k0:c0",
+    "k64:c64"
+   ]
+  },
+  {
+   "name": "drop",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"}],\"sys\":\"sys\"},{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c2\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}],\"sys\":\"sys\"},{\"op\":\"drop\",\"key\":\"k\",\"conv\":\"c2\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"drop\",\"key\":\"k\",\"conv\":\"c1\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u3\"}]},{\"op\":\"drop\",\"key\":\"nokey\",\"conv\":\"c9\"}]",
+   "results": [
+    "c1 3 sys",
+    "none"
+   ],
+   "keys": 0,
+   "first": [],
+   "last": []
+  },
+  {
+   "name": "tool calls and results are part of the hash",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"z\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":1}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"res\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"z\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":1}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"res\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"z\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":2}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"res\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"y\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":1}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"res\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"z\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":1}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"z\",\"content\":\"other\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u2\"}]},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"z\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"a\\\":1}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"y\",\"content\":\"res\"},{\"role\":\"assistant\",\"content\":\"a2\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "c1 1 sys",
+    "none",
+    "c1 1 sys",
+    "none",
+    "none"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  },
+  {
+   "name": "content parts hash like their text",
+   "ops": "[{\"op\":\"commit\",\"key\":\"k\",\"conv\":\"c1\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":\"hello\"}],\"sys\":\"sys\"},{\"op\":\"find\",\"key\":\"k\",\"model\":\"m\",\"msgs\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hel\"},\"lo\"]},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}]",
+   "results": [
+    "c1 1 sys"
+   ],
+   "keys": 1,
+   "first": [
+    "k:c1"
+   ],
+   "last": [
+    "k:c1"
+   ]
+  }
+ ],
+ "refusals": [
+  {
+   "headers": "{}",
+   "want": [
+    415,
+    "content-type must be application/json"
+   ]
+  },
+  {
+   "headers": "{\"origin\":\"x\"}",
+   "want": [
+    403,
+    "requests from a browser origin are not allowed"
+   ]
+  },
+  {
+   "headers": "{\"origin\":\"x\",\"content-type\":\"text/plain\"}",
+   "want": [
+    403,
+    "requests from a browser origin are not allowed"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer tok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"application/json; charset=utf-8\",\"authorization\":\"Bearer tok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"APPLICATION/JSON\",\"authorization\":\"bearer tok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"application/jsonx\",\"authorization\":\"Bearer tok\"}",
+   "want": [
+    415,
+    "content-type must be application/json"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json-patch+json\",\"authorization\":\"Bearer tok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"text/plain\",\"authorization\":\"Bearer tok\"}",
+   "want": [
+    415,
+    "content-type must be application/json"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"xapplication/json\",\"authorization\":\"Bearer tok\"}",
+   "want": [
+    415,
+    "content-type must be application/json"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer   tok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer\\ttok\"}",
+   "want": null
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer tok \"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer \"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer   \"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Basic tok\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"tok\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer tok2\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer to\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearertok\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"\"}",
+   "want": [
+    401,
+    "missing or wrong bearer token"
+   ]
+  },
+  {
+   "headers": "{\"content-type\":\"application/json\",\"authorization\":\"Bearer tok\",\"origin\":\"\"}",
+   "want": null
+  }
+ ],
+ "spill": {
+  "files": [
+   {
+    "path": "{BRAIN}/c1/.system_generated/steps/1/output.txt",
+    "text": "alpha\nbeta\ngamma\n"
+   },
+   {
+    "path": "{BRAIN}/c1/.system_generated/steps/2/output.txt",
+    "text": "one\ntwo"
+   },
+   {
+    "path": "{BRAIN}/c1/notes.txt",
+    "text": "x\n"
+   },
+   {
+    "path": "{BRAIN}/c2/.system_generated/steps/1/output.txt",
+    "text": ""
+   },
+   {
+    "path": "{BRAIN}/c2/.system_generated/steps/2/output.txt",
+    "text": "\n"
+   },
+   {
+    "path": "{BRAIN}/c2/.system_generated/steps/3/output.txt",
+    "text": "\n\n\n"
+   },
+   {
+    "path": "{BRAIN}/c3/.system_generated/steps/1/output.txt",
+    "text": "a\r\nb\r\n"
+   },
+   {
+    "path": "{BRAIN}/c4/.system_generated/steps/1/output.txt",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nshort\n"
+   },
+   {
+    "path": "{BRAIN}/c4/.system_generated/steps/2/output.txt",
+    "text": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€\ntail\n"
+   },
+   {
+    "path": "{BRAIN}/c4/.system_generated/steps/3/output.txt",
+    "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n"
+   },
+   {
+    "path": "{BRAIN}/c4/.system_generated/steps/4/output.txt",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
+   },
+   {
+    "path": "{BRAIN}/c4/.system_generated/steps/5/output.txt",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
+   },
+   {
+    "path": "{BRAIN}/c5/.system_generated/steps/1/output.txt",
+    "text": "line number 0\nline number 1\nline number 2\nline number 3\nline number 4\nline number 5\nline number 6\nline number 7\nline number 8\nline number 9\nline number 10\nline number 11\nline number 12\nline number 13\nline number 14\nline number 15\nline number 16\nline number 17\nline number 18\nline number 19\nline number 20\nline number 21\nline number 22\nline number 23\nline number 24\nline number 25\nline number 26\nline number 27\nline number 28\nline number 29\nline number 30\nline number 31\nline number 32\nline number 33\nline number 34\nline number 35\nline number 36\nline number 37\nline number 38\nline number 39\nline number 40\nline number 41\nline number 42\nline number 43\nline number 44\nline number 45\nline number 46\nline number 47\nline number 48\nline number 49\nline number 50\nline number 51\nline number 52\nline number 53\nline number 54\nline number 55\nline number 56\nline number 57\nline number 58\nline number 59\nline number 60\nline number 61\nline number 62\nline number 63\nline number 64\nline number 65\nline number 66\nline number 67\nline number 68\nline number 69\nline number 70\nline number 71\nline number 72\nline number 73\nline number 74\nline number 75\nline number 76\nline number 77\nline number 78\nline number 79\nline number 80\nline number 81\nline number 82\nline number 83\nline number 84\nline number 85\nline number 86\nline number 87\nline number 88\nline number 89\nline number 90\nline number 91\nline number 92\nline number 93\nline number 94\nline number 95\nline number 96\nline number 97\nline number 98\nline number 99\nline number 100\nline number 101\nline number 102\nline number 103\nline number 104\nline number 105\nline number 106\nline number 107\nline number 108\nline number 109\nline number 110\nline number 111\nline number 112\nline number 113\nline number 114\nline number 115\nline number 116\nline number 117\nline number 118\nline number 119\nline number 120\nline number 121\nline number 122\nline number 123\nline number 124\nline number 125\nline number 126\nline number 127\nline number 128\nline number 129\nline number 130\nline number 131\nline number 132\nline number 133\nline number 134\nline number 135\nline number 136\nline number 137\nline number 138\nline number 139\nline number 140\nline number 141\nline number 142\nline number 143\nline number 144\nline number 145\nline number 146\nline number 147\nline number 148\nline number 149\nline number 150\nline number 151\nline number 152\nline number 153\nline number 154\nline number 155\nline number 156\nline number 157\nline number 158\nline number 159\nline number 160\nline number 161\nline number 162\nline number 163\nline number 164\nline number 165\nline number 166\nline number 167\nline number 168\nline number 169\nline number 170\nline number 171\nline number 172\nline number 173\nline number 174\nline number 175\nline number 176\nline number 177\nline number 178\nline number 179\nline number 180\nline number 181\nline number 182\nline number 183\nline number 184\nline number 185\nline number 186\nline number 187\nline number 188\nline number 189\nline number 190\nline number 191\nline number 192\nline number 193\nline number 194\nline number 195\nline number 196\nline number 197\nline number 198\nline number 199\nline number 200\nline number 201\nline number 202\nline number 203\nline number 204\nline number 205\nline number 206\nline number 207\nline number 208\nline number 209\nline number 210\nline number 211\nline number 212\nline number 213\nline number 214\nline number 215\nline number 216\nline number 217\nline number 218\nline number 219\nline number 220\nline number 221\nline number 222\nline number 223\nline number 224\nline number 225\nline number 226\nline number 227\nline number 228\nline number 229\nline number 230\nline number 231\nline number 232\nline number 233\nline number 234\nline number 235\nline number 236\nline number 237\nline number 238\nline number 239\nline number 240\nline number 241\nline number 242\nline number 243\nline number 244\nline number 245\nline number 246\nline number 247\nline number 248\nline number 249\nline number 250\nline number 251\nline number 252\nline number 253\nline number 254\nline number 255\nline number 256\nline number 257\nline number 258\nline number 259\nline number 260\nline number 261\nline number 262\nline number 263\nline number 264\nline number 265\nline number 266\nline number 267\nline number 268\nline number 269\nline number 270\nline number 271\nline number 272\nline number 273\nline number 274\nline number 275\nline number 276\nline number 277\nline number 278\nline number 279\nline number 280\nline number 281\nline number 282\nline number 283\nline number 284\nline number 285\nline number 286\nline number 287\nline number 288\nline number 289\nline number 290\nline number 291\nline number 292\nline number 293\nline number 294\nline number 295\nline number 296\nline number 297\nline number 298\nline number 299\nline number 300\nline number 301\nline number 302\nline number 303\nline number 304\nline number 305\nline number 306\nline number 307\nline number 308\nline number 309\nline number 310\nline number 311\nline number 312\nline number 313\nline number 314\nline number 315\nline number 316\nline number 317\nline number 318\nline number 319\nline number 320\nline number 321\nline number 322\nline number 323\nline number 324\nline number 325\nline number 326\nline number 327\nline number 328\nline number 329\nline number 330\nline number 331\nline number 332\nline number 333\nline number 334\nline number 335\nline number 336\nline number 337\nline number 338\nline number 339\nline number 340\nline number 341\nline number 342\nline number 343\nline number 344\nline number 345\nline number 346\nline number 347\nline number 348\nline number 349\nline number 350\nline number 351\nline number 352\nline number 353\nline number 354\nline number 355\nline number 356\nline number 357\nline number 358\nline number 359\nline number 360\nline number 361\nline number 362\nline number 363\nline number 364\nline number 365\nline number 366\nline number 367\nline number 368\nline number 369\nline number 370\nline number 371\nline number 372\nline number 373\nline number 374\nline number 375\nline number 376\nline number 377\nline number 378\nline number 379\nline number 380\nline number 381\nline number 382\nline number 383\nline number 384\nline number 385\nline number 386\nline number 387\nline number 388\nline number 389\nline number 390\nline number 391\nline number 392\nline number 393\nline number 394\nline number 395\nline number 396\nline number 397\nline number 398\nline number 399\n"
+   },
+   {
+    "path": "{BRAIN}/c6/.system_generated/steps/1/output.txt",
+    "hex": "61e2820aaffe62c3280af09f98"
+   },
+   {
+    "path": "{BRAIN}/c7/.system_generated/steps/12/output.txt",
+    "text": "ok\n"
+   },
+   {
+    "path": "{BRAIN}/c11/.system_generated/steps/1/output.txt",
+    "text": "﻿bom\n"
+   },
+   {
+    "path": "{BRAIN}/c12/.system_generated/steps/1/output.txt",
+    "text": "é\t😀\n"
+   },
+   {
+    "path": "{BRAIN}/c13/.system_generated/steps/1/output.txt",
+    "text": "x"
+   },
+   {
+    "path": "{BRAIN}/../.system_generated/steps/1/output.txt",
+    "text": "parent\n"
+   },
+   {
+    "path": "{BRAIN}2/c/.system_generated/steps/1/output.txt",
+    "text": "sibling\n"
+   },
+   {
+    "path": "{TMP}/outside/secret.txt",
+    "text": "secret\n"
+   },
+   {
+    "path": "{TMP}/outside/output.txt",
+    "text": "escaped\n"
+   },
+   {
+    "path": "{TMP}/notbrain/c/.system_generated/steps/7/output.txt",
+    "text": "secret\n"
+   }
+  ],
+  "symlinks": [
+   {
+    "path": "{BRAIN}/c8/.system_generated/steps/5",
+    "target": "{TMP}/outside"
+   },
+   {
+    "path": "{BRAIN}/c9/.system_generated/steps/1/output.txt",
+    "target": "{TMP}/outside/output.txt"
+   },
+   {
+    "path": "{BRAIN}/c10/.system_generated/steps/2/output.txt",
+    "target": "{BRAIN}/c1/.system_generated/steps/1/output.txt"
+   },
+   {
+    "path": "{TMP}/linkbrain",
+    "target": "{BRAIN}"
+   }
+  ],
+  "cases": [
+   {
+    "name": "basic",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "fileurl",
+    "args": "{\"path\":\"file://{BRAIN}/c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "fileurl_localhost",
+    "args": "{\"path\":\"file://localhost{BRAIN}/c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "fileurl_host",
+    "args": "{\"path\":\"file://example.com{BRAIN}/c1/.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "fileurl_encoded",
+    "args": "{\"path\":\"file://{BRAIN}/c%31/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "fileurl_slash",
+    "args": "{\"path\":\"file://{BRAIN}/c1/.system_generated%2Fsteps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "fileurl_query",
+    "args": "{\"path\":\"file://{BRAIN}/c1/.system_generated/steps/1/output.txt?x=1#h\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "fileurl_bad",
+    "args": "{\"path\":\"file://%zz\"}",
+    "want": null
+   },
+   {
+    "name": "http",
+    "args": "{\"path\":\"http://x{BRAIN}/c1/.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "no_final_newline",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/2/output.txt\"}",
+    "want": "1: one\n2: two\n[lines 1-2 of 2]"
+   },
+   {
+    "name": "empty_file",
+    "args": "{\"path\":\"{BRAIN}/c2/.system_generated/steps/1/output.txt\"}",
+    "want": "[no lines at offset 1; the file has 0 lines]"
+   },
+   {
+    "name": "only_newline",
+    "args": "{\"path\":\"{BRAIN}/c2/.system_generated/steps/2/output.txt\"}",
+    "want": "1: \n[lines 1-1 of 1]"
+   },
+   {
+    "name": "blank_lines",
+    "args": "{\"path\":\"{BRAIN}/c2/.system_generated/steps/3/output.txt\"}",
+    "want": "1: \n2: \n3: \n[lines 1-3 of 3]"
+   },
+   {
+    "name": "crlf",
+    "args": "{\"path\":\"{BRAIN}/c3/.system_generated/steps/1/output.txt\"}",
+    "want": "1: a\r\n2: b\r\n[lines 1-2 of 2]"
+   },
+   {
+    "name": "one_long_line",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/1/output.txt\"}",
+    "want": "1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n[lines 1-1 of 2; line 1 was cut short; continue at offset 2]"
+   },
+   {
+    "name": "one_long_line_continue",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/1/output.txt\",\"offset\":2}",
+    "want": "2: short\n[lines 2-2 of 2]"
+   },
+   {
+    "name": "euro_line",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/2/output.txt\"}",
+    "want": "1: €€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€\n[lines 1-1 of 2; line 1 was cut short; continue at offset 2]"
+   },
+   {
+    "name": "emoji_line",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/3/output.txt\"}",
+    "want": "1: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n[lines 1-1 of 1; line 1 was cut short]"
+   },
+   {
+    "name": "line_fits_exactly",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/4/output.txt\"}",
+    "want": "1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n[lines 1-1 of 1]"
+   },
+   {
+    "name": "line_one_byte_over",
+    "args": "{\"path\":\"{BRAIN}/c4/.system_generated/steps/5/output.txt\"}",
+    "want": "1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n[lines 1-1 of 1; line 1 was cut short]"
+   },
+   {
+    "name": "many",
+    "args": "{\"path\":\"{BRAIN}/c5/.system_generated/steps/1/output.txt\"}",
+    "want": "1: line number 0\n2: line number 1\n3: line number 2\n4: line number 3\n5: line number 4\n6: line number 5\n7: line number 6\n8: line number 7\n9: line number 8\n10: line number 9\n11: line number 10\n12: line number 11\n13: line number 12\n14: line number 13\n15: line number 14\n16: line number 15\n17: line number 16\n18: line number 17\n19: line number 18\n20: line number 19\n21: line number 20\n22: line number 21\n23: line number 22\n24: line number 23\n25: line number 24\n26: line number 25\n27: line number 26\n28: line number 27\n29: line number 28\n30: line number 29\n31: line number 30\n32: line number 31\n33: line number 32\n34: line number 33\n35: line number 34\n36: line number 35\n37: line number 36\n38: line number 37\n39: line number 38\n40: line number 39\n41: line number 40\n42: line number 41\n43: line number 42\n44: line number 43\n45: line number 44\n46: line number 45\n47: line number 46\n48: line number 47\n49: line number 48\n50: line number 49\n51: line number 50\n[lines 1-51 of 400; continue at offset 52]"
+   },
+   {
+    "name": "many_from_150",
+    "args": "{\"path\":\"{BRAIN}/c5/.system_generated/steps/1/output.txt\",\"offset\":150}",
+    "want": "150: line number 149\n151: line number 150\n152: line number 151\n153: line number 152\n154: line number 153\n155: line number 154\n156: line number 155\n157: line number 156\n158: line number 157\n159: line number 158\n160: line number 159\n161: line number 160\n162: line number 161\n163: line number 162\n164: line number 163\n165: line number 164\n166: line number 165\n167: line number 166\n168: line number 167\n169: line number 168\n170: line number 169\n171: line number 170\n172: line number 171\n173: line number 172\n174: line number 173\n175: line number 174\n176: line number 175\n177: line number 176\n178: line number 177\n179: line number 178\n180: line number 179\n181: line number 180\n182: line number 181\n183: line number 182\n184: line number 183\n185: line number 184\n186: line number 185\n187: line number 186\n188: line number 187\n189: line number 188\n190: line number 189\n191: line number 190\n192: line number 191\n193: line number 192\n194: line number 193\n[lines 150-194 of 400; continue at offset 195]"
+   },
+   {
+    "name": "many_last_lines",
+    "args": "{\"path\":\"{BRAIN}/c5/.system_generated/steps/1/output.txt\",\"offset\":399,\"limit\":5}",
+    "want": "399: line number 398\n400: line number 399\n[lines 399-400 of 400]"
+   },
+   {
+    "name": "many_last",
+    "args": "{\"path\":\"{BRAIN}/c5/.system_generated/steps/1/output.txt\",\"offset\":400}",
+    "want": "400: line number 399\n[lines 400-400 of 400]"
+   },
+   {
+    "name": "many_past_end",
+    "args": "{\"path\":\"{BRAIN}/c5/.system_generated/steps/1/output.txt\",\"offset\":401}",
+    "want": "[no lines at offset 401; the file has 400 lines]"
+   },
+   {
+    "name": "offset_0",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":0}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_negative",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":-3}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_string",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"2\"}",
+    "want": "2: beta\n3: gamma\n[lines 2-3 of 3]"
+   },
+   {
+    "name": "offset_fraction",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":2.9}",
+    "want": "2: beta\n3: gamma\n[lines 2-3 of 3]"
+   },
+   {
+    "name": "offset_nan",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"x\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_null",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":null}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_true",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":true}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_array",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":[2]}",
+    "want": "2: beta\n3: gamma\n[lines 2-3 of 3]"
+   },
+   {
+    "name": "offset_object",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":{}}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_1e21",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":1e+21}",
+    "want": "[no lines at offset 1e+21; the file has 3 lines]"
+   },
+   {
+    "name": "offset_infinity",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"Infinity\"}",
+    "want": "[no lines at offset Infinity; the file has 3 lines]"
+   },
+   {
+    "name": "offset_hex",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"0x2\"}",
+    "want": "2: beta\n3: gamma\n[lines 2-3 of 3]"
+   },
+   {
+    "name": "offset_spaces",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\" 3 \"}",
+    "want": "3: gamma\n[lines 3-3 of 3]"
+   },
+   {
+    "name": "offset_empty_string",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_exponent",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":\"1e0\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "offset_past_end",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"offset\":9}",
+    "want": "[no lines at offset 9; the file has 3 lines]"
+   },
+   {
+    "name": "limit_0",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":0}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "limit_negative",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":-1}",
+    "want": "1: alpha\n[lines 1-1 of 3; continue at offset 2]"
+   },
+   {
+    "name": "limit_1",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":1}",
+    "want": "1: alpha\n[lines 1-1 of 3; continue at offset 2]"
+   },
+   {
+    "name": "limit_string",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":\"2\"}",
+    "want": "1: alpha\n2: beta\n[lines 1-2 of 3; continue at offset 3]"
+   },
+   {
+    "name": "limit_nan",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":\"q\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "limit_huge",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\",\"limit\":1000000000}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "invalid_utf8",
+    "args": "{\"path\":\"{BRAIN}/c6/.system_generated/steps/1/output.txt\"}",
+    "want": "1: a�\n2: ��b�(\n3: �\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "bom",
+    "args": "{\"path\":\"{BRAIN}/c11/.system_generated/steps/1/output.txt\"}",
+    "want": "1: ﻿bom\n[lines 1-1 of 1]"
+   },
+   {
+    "name": "tab_and_emoji",
+    "args": "{\"path\":\"{BRAIN}/c12/.system_generated/steps/1/output.txt\"}",
+    "want": "1: é\t😀\n[lines 1-1 of 1]"
+   },
+   {
+    "name": "single_char_no_eol",
+    "args": "{\"path\":\"{BRAIN}/c13/.system_generated/steps/1/output.txt\"}",
+    "want": "1: x\n[lines 1-1 of 1]"
+   },
+   {
+    "name": "not_a_spill_file",
+    "args": "{\"path\":\"{BRAIN}/c1/notes.txt\"}",
+    "want": null
+   },
+   {
+    "name": "step_number_12",
+    "args": "{\"path\":\"{BRAIN}/c7/.system_generated/steps/12/output.txt\"}",
+    "want": "1: ok\n[lines 1-1 of 1]"
+   },
+   {
+    "name": "step_not_numeric",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/x/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "missing_file",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/99/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "outside_brain",
+    "args": "{\"path\":\"{TMP}/outside/secret.txt\"}",
+    "want": null
+   },
+   {
+    "name": "dotdot_out_of_brain",
+    "args": "{\"path\":\"{BRAIN}/../tmp/notbrain/c/.system_generated/steps/7/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "symlink_dir_escapes",
+    "args": "{\"path\":\"{BRAIN}/c8/.system_generated/steps/5/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "symlink_file_escapes",
+    "args": "{\"path\":\"{BRAIN}/c9/.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "symlink_stays_inside",
+    "args": "{\"path\":\"{BRAIN}/c10/.system_generated/steps/2/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "through_symlinked_parent",
+    "args": "{\"path\":\"{TMP}/linkbrain/c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "dotdot_inside",
+    "args": "{\"path\":\"{BRAIN}/c1/../c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "dotdot_after_symlink",
+    "args": "{\"path\":\"{BRAIN}/c8/.system_generated/steps/5/../../../../c1/.system_generated/steps/1/output.txt\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   },
+   {
+    "name": "parent_of_brain",
+    "args": "{\"path\":\"{BRAIN}/../.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "sibling_sharing_the_prefix",
+    "args": "{\"path\":\"{BRAIN}2/c/.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "brain_itself",
+    "args": "{\"path\":\"{BRAIN}\"}",
+    "want": null
+   },
+   {
+    "name": "relative",
+    "args": "{\"path\":\"c1/.system_generated/steps/1/output.txt\"}",
+    "want": null
+   },
+   {
+    "name": "no_path",
+    "args": "{}",
+    "want": null
+   },
+   {
+    "name": "empty_path",
+    "args": "{\"path\":\"\"}",
+    "want": null
+   },
+   {
+    "name": "number_path",
+    "args": "{\"path\":5}",
+    "want": null
+   },
+   {
+    "name": "null_path",
+    "args": "{\"path\":null}",
+    "want": null
+   },
+   {
+    "name": "directory",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1\"}",
+    "want": null
+   },
+   {
+    "name": "nul_byte",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt\\u0000\"}",
+    "want": null
+   },
+   {
+    "name": "trailing_slash",
+    "args": "{\"path\":\"{BRAIN}/c1/.system_generated/steps/1/output.txt/\"}",
+    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+   }
+  ]
+ },
+ "sinks": [
+  {
+   "kind": "stream",
+   "ops": "[[\"text\",\"hi\"],[\"think\",\"hm\"],[\"tools\",[{\"id\":\"call_1\",\"name\":\"read\",\"args\":\"{\\\"a\\\":1}\"},{\"id\":\"call_2\",\"args\":\"{}\"}],{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"a\\\":1}\"}},{\"index\":1,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":5,\"total_tokens\":155,\"prompt_tokens_details\":{\"cached_tokens\":50}}}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "stream",
+   "ops": "[[\"text\",\"x\"],[\"end\",null,{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":5,\"total_tokens\":155,\"prompt_tokens_details\":{\"cached_tokens\":50}}}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "stream",
+   "ops": "[[\"end\",\"boom\",{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"[agy error: boom]\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":5,\"total_tokens\":155,\"prompt_tokens_details\":{\"cached_tokens\":50}}}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "stream",
+   "ops": "[[\"end\",null,null]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "stream",
+   "ops": "[[\"end\",null,{}]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "stream",
+   "ops": "[[\"end\",\"boom\",null]]",
+   "code": 200,
+   "body": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"[agy error: boom]\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+  },
+  {
+   "kind": "json",
+   "ops": "[[\"text\",\"a\"],[\"text\",\"b\"],[\"think\",\"t\"],[\"tools\",[{\"id\":\"call_1\",\"name\":\"read\",\"args\":\"{\\\"a\\\":1}\"},{\"id\":\"call_2\",\"args\":\"{}\"}],{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}],[\"end\",null,{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}]]",
+   "code": 200,
+   "body": "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ab\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":5,\"total_tokens\":155,\"prompt_tokens_details\":{\"cached_tokens\":50}}}"
+  },
+  {
+   "kind": "json",
+   "ops": "[[\"text\",\"a\"],[\"end\",\"boom\",{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":50}]]",
+   "code": 502,
+   "body": "{\"error\":{\"message\":\"boom\"}}"
+  },
+  {
+   "kind": "json",
+   "ops": "[[\"end\",null,null]]",
+   "code": 200,
+   "body": "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0}}"
+  },
+  {
+   "kind": "json",
+   "ops": "[[\"text\",\"é\\\"\\n\"],[\"end\",null,{}]]",
+   "code": 200,
+   "body": "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":123,\"model\":\"m1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"é\\\"\\n\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0,\"prompt_tokens_details\":{\"cached_tokens\":0}}}"
+  }
+ ],
+ "modelsBody": "{\"object\":\"list\",\"data\":[{\"id\":\"gemini-4-argon-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-argon-medium\"},{\"id\":\"gemini-4-argon-high\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-argon-high\"},{\"id\":\"gemini-4-argon-low\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-argon-low\"},{\"id\":\"gemini-4-hydrogen-high\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-hydrogen-high\"},{\"id\":\"gemini-4-hydrogen-xhigh\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-hydrogen-xhigh\"},{\"id\":\"gemini-4-hydrogen-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-hydrogen-medium\"},{\"id\":\"gemini-4-hydrogen-low\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-4-hydrogen-low\"},{\"id\":\"gemini-pro-orchestrator-g1-pro\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-pro-orchestrator-g1-pro\"},{\"id\":\"gemini-3.8-flash-high\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-3.8-flash-high\"},{\"id\":\"gemini-3.8-flash-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-3.8-flash-medium\"},{\"id\":\"gemini-3.8-flash-low\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gemini-3.8-flash-low\"},{\"id\":\"claude-opus-5-5-low\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-opus-5-5-low\"},{\"id\":\"claude-opus-5-5-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-opus-5-5-medium\"},{\"id\":\"claude-opus-5-5-high\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-opus-5-5-high\"},{\"id\":\"claude-sonnet-5-5-low\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-sonnet-5-5-low\"},{\"id\":\"claude-sonnet-5-5-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-sonnet-5-5-medium\"},{\"id\":\"claude-sonnet-5-5-high\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"claude-sonnet-5-5-high\"},{\"id\":\"gpt-oss-120b-medium\",\"object\":\"model\",\"created\":0,\"owned_by\":\"google\",\"name\":\"gpt-oss-120b-medium\"}]}",
+ "pathnames": [
+  {
+   "target": "/health",
+   "want": "/health"
+  },
+  {
+   "target": "/v1/../health",
+   "want": "/health"
+  },
+  {
+   "target": "/health/",
+   "want": "/health/"
+  },
+  {
+   "target": "/%68ealth",
+   "want": "/%68ealth"
+  },
+  {
+   "target": "/a/./b",
+   "want": "/a/b"
+  },
+  {
+   "target": "/a/%2e%2e/b",
+   "want": "/b"
+  },
+  {
+   "target": "/a\\b",
+   "want": "/a/b"
+  },
+  {
+   "target": "//x",
+   "want": "/"
+  },
+  {
+   "target": "/a/..",
+   "want": "/"
+  },
+  {
+   "target": "/.",
+   "want": "/"
+  },
+  {
+   "target": "/a/b/..",
+   "want": "/a/"
+  },
+  {
+   "target": "/%2E",
+   "want": "/"
+  },
+  {
+   "target": "/health?x=1",
+   "want": "/health"
+  },
+  {
+   "target": "/health#f",
+   "want": "/health"
+  },
+  {
+   "target": "/v1/models?",
+   "want": "/v1/models"
+  },
+  {
+   "target": "/a b",
+   "want": "/a%20b"
+  },
+  {
+   "target": "/é",
+   "want": "/%C3%A9"
+  },
+  {
+   "target": "/a\"b<c>d`e{f}g",
+   "want": "/a%22b%3Cc%3Ed%60e%7Bf%7Dg"
+  },
+  {
+   "target": "/a%zz",
+   "want": "/a%zz"
+  },
+  {
+   "target": "http://evil.example/mcp",
+   "want": "/mcp"
+  },
+  {
+   "target": "http://evil.example",
+   "want": "/"
+  },
+  {
+   "target": "/a/b/../../../c",
+   "want": "/c"
+  },
+  {
+   "target": "/..%2f",
+   "want": "/..%2f"
+  },
+  {
+   "target": "/a/.%2e/b",
+   "want": "/b"
+  },
+  {
+   "target": "/a//b",
+   "want": "/a//b"
+  },
+  {
+   "target": "/",
+   "want": "/%7F"
+  }
+ ],
+ "js": {
+  "nums": [
+   {
+    "in": "0",
+    "want": "0"
+   },
+   {
+    "in": "-0",
+    "want": "0"
+   },
+   {
+    "in": "1.5",
+    "want": "1.5"
+   },
+   {
+    "in": "1e21",
+    "want": "1e+21"
+   },
+   {
+    "in": "1e-7",
+    "want": "1e-7"
+   },
+   {
+    "in": "123456789012345680000",
+    "want": "123456789012345680000"
+   },
+   {
+    "in": "5e-324",
+    "want": "5e-324"
+   },
+   {
+    "in": "0.000001",
+    "want": "0.000001"
+   },
+   {
+    "in": "100",
+    "want": "100"
+   },
+   {
+    "in": "1e20",
+    "want": "100000000000000000000"
+   },
+   {
+    "in": "12345.6789",
+    "want": "12345.6789"
+   },
+   {
+    "in": "-1.5e-9",
+    "want": "-1.5e-9"
+   },
+   {
+    "in": "1.7976931348623157e308",
+    "want": "1.7976931348623157e+308"
+   },
+   {
+    "in": "999999999999999900000",
+    "want": "999999999999999900000"
+   },
+   {
+    "in": "0.1",
+    "want": "0.1"
+   },
+   {
+    "in": "4.35",
+    "want": "4.35"
+   },
+   {
+    "in": "1e22",
+    "want": "1e+22"
+   }
+  ],
+  "numStrings": [
+   {
+    "in": " 12 ",
+    "want": "12"
+   },
+   {
+    "in": "",
+    "want": "0"
+   },
+   {
+    "in": " ",
+    "want": "0"
+   },
+   {
+    "in": "0x1f",
+    "want": "31"
+   },
+   {
+    "in": "0b101",
+    "want": "5"
+   },
+   {
+    "in": "0o17",
+    "want": "15"
+   },
+   {
+    "in": "1e3",
+    "want": "1000"
+   },
+   {
+    "in": "Infinity",
+    "want": "Infinity"
+   },
+   {
+    "in": "-Infinity",
+    "want": "-Infinity"
+   },
+   {
+    "in": "+5",
+    "want": "5"
+   },
+   {
+    "in": "1_0",
+    "want": "NaN"
+   },
+   {
+    "in": "abc",
+    "want": "NaN"
+   },
+   {
+    "in": "1e",
+    "want": "NaN"
+   },
+   {
+    "in": ".5",
+    "want": "0.5"
+   },
+   {
+    "in": "5.",
+    "want": "5"
+   },
+   {
+    "in": "--5",
+    "want": "NaN"
+   },
+   {
+    "in": "0x",
+    "want": "NaN"
+   },
+   {
+    "in": "12px",
+    "want": "NaN"
+   },
+   {
+    "in": " 5﻿",
+    "want": "5"
+   },
+   {
+    "in": "1e1000",
+    "want": "Infinity"
+   },
+   {
+    "in": "-0",
+    "want": "0"
+   },
+   {
+    "in": "+Infinity",
+    "want": "Infinity"
+   },
+   {
+    "in": "infinity",
+    "want": "NaN"
+   },
+   {
+    "in": "NaN",
+    "want": "NaN"
+   },
+   {
+    "in": "0X1F",
+    "want": "31"
+   },
+   {
+    "in": "1,5",
+    "want": "NaN"
+   },
+   {
+    "in": "0.0000001",
+    "want": "1e-7"
+   },
+   {
+    "in": "١٢",
+    "want": "NaN"
+   }
+  ],
+  "stringify": [
+   {
+    "in": "{\"b\":1,\"2\":1,\"1\":1,\"a\":{\"10\":1,\"9\":2,\"x\":0}}",
+    "want": "{\"1\":1,\"2\":1,\"b\":1,\"a\":{\"9\":2,\"10\":1,\"x\":0}}"
+   },
+   {
+    "in": "{\"a\":\"\\u2028\\u2029\\u0001\\u001f\\\"\\\\/é😀\\u007f\"}",
+    "want": "{\"a\":\"  \\u0001\\u001f\\\"\\\\/é😀\"}"
+   },
+   {
+    "in": "[1.0,1e2,1.5e300,-0,1E400,12345678901234567890,0.1,1e-7]",
+    "want": "[1,100,1.5e+300,0,null,12345678901234567000,0.1,1e-7]"
+   },
+   {
+    "in": "{\"a\":1,\"b\":2,\"a\":3}",
+    "want": "{\"a\":3,\"b\":2}"
+   },
+   {
+    "in": "[[],{},[[]],{\"a\":[]}]",
+    "want": "[[],{},[[]],{\"a\":[]}]"
+   },
+   {
+    "in": "{\"4294967294\":1,\"4294967295\":2,\"01\":3,\"1.5\":4,\"-1\":5,\"0\":6}",
+    "want": "{\"0\":6,\"4294967294\":1,\"4294967295\":2,\"01\":3,\"1.5\":4,\"-1\":5}"
+   },
+   {
+    "in": "\"\\ud83d\\ude00\"",
+    "want": "\"😀\""
+   },
+   {
+    "in": "null",
+    "want": "null"
+   },
+   {
+    "in": "{\"__proto__\":1,\"constructor\":2}",
+    "want": "{\"__proto__\":1,\"constructor\":2}"
+   }
+  ],
+  "toStr": [
+   {
+    "in": "[1,[2,3],null,\"a\"]",
+    "want": "1,2,3,,a"
+   },
+   {
+    "in": "{\"a\":1}",
+    "want": "[object Object]"
+   },
+   {
+    "in": "null",
+    "want": "null"
+   },
+   {
+    "in": "true",
+    "want": "true"
+   },
+   {
+    "in": "1.0",
+    "want": "1"
+   },
+   {
+    "in": "1e21",
+    "want": "1e+21"
+   },
+   {
+    "in": "[]",
+    "want": ""
+   },
+   {
+    "in": "\"s\"",
+    "want": "s"
+   },
+   {
+    "in": "[{},[]]",
+    "want": "[object Object],"
+   },
+   {
+    "in": "-0",
+    "want": "0"
+   },
+   {
+    "in": "[null,null]",
+    "want": ","
+   }
+  ],
+  "truthy": [
+   {
+    "in": "null",
+    "want": false
+   },
+   {
+    "in": "false",
+    "want": false
+   },
+   {
+    "in": "true",
+    "want": true
+   },
+   {
+    "in": "0",
+    "want": false
+   },
+   {
+    "in": "-0",
+    "want": false
+   },
+   {
+    "in": "1",
+    "want": true
+   },
+   {
+    "in": "\"\"",
+    "want": false
+   },
+   {
+    "in": "\"0\"",
+    "want": true
+   },
+   {
+    "in": "\"x\"",
+    "want": true
+   },
+   {
+    "in": "[]",
+    "want": true
+   },
+   {
+    "in": "{}",
+    "want": true
+   },
+   {
+    "in": "0.0",
+    "want": false
+   },
+   {
+    "in": "1e-400",
+    "want": false
+   }
+  ],
+  "slice": [
+   {
+    "s": "hello",
+    "n": 3,
+    "want": "hel"
+   },
+   {
+    "s": "hello",
+    "n": 0,
+    "want": ""
+   },
+   {
+    "s": "hello",
+    "n": -1,
+    "want": "hell"
+   },
+   {
+    "s": "hello",
+    "n": "NaN",
+    "want": ""
+   },
+   {
+    "s": "a😀b",
+    "n": 2,
+    "want": "a�"
+   },
+   {
+    "s": "a😀b",
+    "n": 3,
+    "want": "a😀"
+   },
+   {
+    "s": "a😀b",
+    "n": 4,
+    "want": "a😀b"
+   },
+   {
+    "s": "a😀b",
+    "n": 100,
+    "want": "a😀b"
+   },
+   {
+    "s": "€€€",
+    "n": 2,
+    "want": "€€"
+   },
+   {
+    "s": "",
+    "n": 5,
+    "want": ""
+   },
+   {
+    "s": "abc",
+    "n": 1.9,
+    "want": "a"
+   },
+   {
+    "s": "abc",
+    "n": -10,
+    "want": ""
+   },
+   {
+    "s": "abc",
+    "n": "Infinity",
+    "want": "abc"
+   },
+   {
+    "s": "😀😀",
+    "n": 1,
+    "want": "�"
+   },
+   {
+    "s": "😀😀",
+    "n": 3,
+    "want": "😀�"
+   }
+  ],
+  "length": [
+   {
+    "s": "",
+    "want": 0
+   },
+   {
+    "s": "abc",
+    "want": 3
+   },
+   {
+    "s": "a😀b",
+    "want": 4
+   },
+   {
+    "s": "€",
+    "want": 1
+   },
+   {
+    "s": "𐀀",
+    "want": 2
+   }
+  ],
+  "lossy": [
+   {
+    "hex": "e28261",
+    "want": "�a"
+   },
+   {
+    "hex": "f09f98",
+    "want": "�"
+   },
+   {
+    "hex": "ff",
+    "want": "�"
+   },
+   {
+    "hex": "c0af",
+    "want": "��"
+   },
+   {
+    "hex": "eda080",
+    "want": "���"
+   },
+   {
+    "hex": "f4908080",
+    "want": "����"
+   },
+   {
+    "hex": "e282",
+    "want": "�"
+   },
+   {
+    "hex": "616263",
+    "want": "abc"
+   },
+   {
+    "hex": "c328",
+    "want": "�("
+   },
+   {
+    "hex": "f09f9880",
+    "want": "😀"
+   },
+   {
+    "hex": "e08080",
+    "want": "���"
+   },
+   {
+    "hex": "f0808080",
+    "want": "����"
+   },
+   {
+    "hex": "80",
+    "want": "�"
+   },
+   {
+    "hex": "c2",
+    "want": "�"
+   },
+   {
+    "hex": "e2828261ff",
+    "want": "₂a�"
+   },
+   {
+    "hex": "efbbbf61",
+    "want": "﻿a"
+   },
+   {
+    "hex": "6162f09f9861",
+    "want": "ab�a"
+   }
+  ],
+  "base64": [
+   {
+    "in": "QUJD",
+    "want": "414243"
+   },
+   {
+    "in": "QQ==",
+    "want": "41"
+   },
+   {
+    "in": "QUI",
+    "want": "4142"
+   },
+   {
+    "in": "Q",
+    "want": ""
+   },
+   {
+    "in": "Q U\nJD",
+    "want": "414243"
+   },
+   {
+    "in": "-_-_",
+    "want": "fbffbf"
+   },
+   {
+    "in": "+/+/",
+    "want": "fbffbf"
+   },
+   {
+    "in": "QUJD=QUJD",
+    "want": "414243"
+   },
+   {
+    "in": "",
+    "want": ""
+   },
+   {
+    "in": "QQ=",
+    "want": "41"
+   },
+   {
+    "in": "!!QQ",
+    "want": "41"
+   },
+   {
+    "in": "QUJDRA",
+    "want": "41424344"
+   },
+   {
+    "in": "QUJDRA==",
+    "want": "41424344"
+   },
+   {
+    "in": "iVBORw0K",
+    "want": "89504e470d0a"
+   },
+   {
+    "in": "a",
+    "want": ""
+   },
+   {
+    "in": "ab",
+    "want": "69"
+   },
+   {
+    "in": "abc",
+    "want": "69b7"
+   },
+   {
+    "in": "abcd",
+    "want": "69b71d"
+   }
+  ],
+  "trim": [
+   {
+    "s": "﻿ x   ",
+    "want": "x"
+   },
+   {
+    "s": "x",
+    "want": "x"
+   },
+   {
+    "s": "᠎ x",
+    "want": "᠎ x"
+   },
+   {
+    "s": "\t\n\u000b\f\r x 　",
+    "want": "x"
+   },
+   {
+    "s": " ",
+    "want": ""
+   }
+  ]
+ }
+}

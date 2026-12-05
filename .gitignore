@@ -1,0 +1,6 @@
+/agy-acp-bridge
+/agy-proxy
+/*.test
+*.log
+/scratch/
+/.env

@@ -1,0 +1,675 @@
+// OpenAI-compatible HTTP bridge for the Antigravity CLI.
+//
+// Tool bridge: OpenCode's `tools` are exposed to agy through an MCP server at POST /mcp.
+// When agy calls one, the call is held open, returned to OpenCode as OpenAI `tool_calls`,
+// and answered when OpenCode's next request carries the tool result. Each /mcp connection
+// is matched to the agy process that opened it (peer port -> pid via `ss`, then up the
+// parent chain); if that lookup fails, the most recent tool-using run is used.
+//
+// AGY_PROXY_BACKEND=acp drives agy through one long-lived `agy acp` process instead (acp.go);
+// each ACP session then gets its own MCP bridge (relay.go) and no `ss` guessing is involved.
+//
+// Access: POST requests need `Authorization: Bearer <token>` (AGY_PROXY_TOKEN, else the
+// token file, created on first start), a JSON content type and no Origin header.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const defaultModel = "gemini-4-neon-medium"
+
+var (
+	listenPort = envNum("AGY_PROXY_PORT", 8788)
+	listenHost = envStr("AGY_PROXY_HOST", "127.0.0.1")
+	descMax    = envNum("AGY_PROXY_DESC_MAX", 600) // agy reads each tool's schema into context
+	tokenFile  = envStr("AGY_PROXY_TOKEN_FILE",
+		filepath.Join(envStr("XDG_CONFIG_HOME", filepath.Join(homeDir(), ".config")), "agy-proxy", "token"))
+	tokenDigest [32]byte
+
+	models = []string{
+		"gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low",
+		"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+		"gemini-pro-orchestrator-g1-pro",
+		"gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
+		"claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
+		"claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
+		"gpt-oss-120b-medium",
+		// Additional CLI model identifiers.
+		"gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-low",
+		"gemini-pro-orchestrator-neon",
+		"gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low",
+		"gemini-pro-orchestrator", "gemini-pro-orchestrator-argon",
+	}
+	effortRE = regexp.MustCompile(`-(low|medium|high|xhigh)$`)
+	jsonCT   = regexp.MustCompile(`(?i)^application/json\b`)
+	bearerRE = regexp.MustCompile(`(?i)^Bearer[\t-\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+([^\n\r\x{2028}\x{2029}]+)$`)
+)
+
+type ctxKey struct{}
+
+func isModel(m string) bool {
+	for _, x := range models {
+		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+func loadToken() string {
+	if t := os.Getenv("AGY_PROXY_TOKEN"); t != "" {
+		return t
+	}
+	if b, err := os.ReadFile(tokenFile); err == nil {
+		if t := jsTrim(utf8Lossy(b)); t != "" {
+			return t
+		}
+	}
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	t := base64.RawURLEncoding.EncodeToString(raw)
+	if err := os.MkdirAll(filepath.Dir(tokenFile), 0o700); err != nil {
+		die(err)
+	}
+	if err := os.WriteFile(tokenFile, []byte(t), 0o600); err != nil {
+		die(err)
+	}
+	logf("created token file %s", tokenFile)
+	return t
+}
+
+func die(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
+// refusal says why a POST must be refused, or 0. Browsers always send Origin on a
+// cross-site POST and cannot send application/json without a preflight, which this
+// server never answers.
+func refusal(h http.Header) (int, string) {
+	if strings.Join(h.Values("Origin"), ", ") != "" {
+		return 403, "requests from a browser origin are not allowed"
+	}
+	if !jsonCT.MatchString(h.Get("Content-Type")) {
+		return 415, "content-type must be application/json"
+	}
+	given := ""
+	if m := bearerRE.FindStringSubmatch(latin1(h.Get("Authorization"))); m != nil {
+		given = m[1]
+	}
+	sum := sha256.Sum256([]byte(given))
+	if subtle.ConstantTimeCompare(sum[:], tokenDigest[:]) != 1 {
+		return 401, "missing or wrong bearer token"
+	}
+	return 0, ""
+}
+
+// latin1 reads a header value the way Node does: one character per byte.
+func latin1(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		b.WriteRune(rune(s[i]))
+	}
+	return b.String()
+}
+
+// pathname is new URL(target, base).pathname: backslashes read as slashes, characters
+// outside the URL path set escaped, escapes kept, dot segments removed.
+func pathname(target string) string {
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		target = target[:i]
+	}
+	if !strings.HasPrefix(target, "/") { // absolute-form: http://host/path
+		u, err := url.Parse(target)
+		if err != nil || u.Scheme == "" {
+			return "/" + target
+		}
+		if target = u.EscapedPath(); target == "" {
+			target = "/"
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(target); i++ {
+		switch c := target[i]; {
+		case c == '\\':
+			b.WriteByte('/')
+		case c <= 0x20 || c >= 0x7f || strings.IndexByte("\"<>`{}", c) >= 0:
+			fmt.Fprintf(&b, "%%%02X", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	p := b.String()
+	if strings.HasPrefix(p, "//") { // network-path reference: //host/path
+		if p = strings.TrimLeft(p, "/"); strings.Contains(p, "/") {
+			p = p[strings.Index(p, "/"):]
+		} else {
+			p = "/"
+		}
+	}
+	segs := strings.Split(p, "/")[1:]
+	out := []string{}
+	for i, s := range segs {
+		last := i == len(segs)-1
+		switch strings.ToLower(s) {
+		case ".", "%2e":
+			if last {
+				out = append(out, "")
+			}
+		case "..", ".%2e", "%2e.", "%2e%2e":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			if last {
+				out = append(out, "")
+			}
+		default:
+			out = append(out, s)
+		}
+	}
+	return "/" + strings.Join(out, "/")
+}
+
+// guarded keeps a handler that blew up from taking the process down. The response is
+// left open, as an unhandled rejection left it in Node.
+func guarded(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if e := recover(); e != nil {
+				fmt.Fprintln(os.Stderr, "unhandled", e)
+				<-r.Context().Done()
+			}
+		}()
+		h(w, r)
+	}
+}
+
+func route(w http.ResponseWriter, r *http.Request) {
+	path := pathname(r.RequestURI)
+	if r.Method == "GET" && path == "/health" {
+		sendJSON(w, 200, obj{{"ok", true}})
+		return
+	}
+	if r.Method == "GET" && path == "/v1/models" {
+		data := make([]any, len(models))
+		for i, id := range models {
+			data[i] = obj{{"id", id}, {"object", "model"}, {"created", 0}, {"owned_by", "google"}, {"name", id}}
+		}
+		sendJSON(w, 200, obj{{"object", "list"}, {"data", data}})
+		return
+	}
+	if r.Method == "POST" {
+		if code, why := refusal(r.Header); code != 0 {
+			logf("refused POST %s: %s", path, why)
+			sendJSON(w, code, obj{{"error", obj{{"message", why}}}})
+			return
+		}
+		switch path {
+		case "/v1/chat/completions":
+			handleChat(w, r)
+			return
+		case "/mcp":
+			handleMcp(w, r)
+			return
+		}
+	}
+	sendJSON(w, 404, obj{{"error", obj{{"message", "not found"}}}})
+}
+
+func handleChat(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	var payload any
+	if err == nil {
+		payload, err = parseJSON(body)
+	}
+	if err != nil {
+		sendJSON(w, 400, obj{{"error", obj{{"message", "invalid JSON"}}}})
+		return
+	}
+	if payload == nil {
+		panic("TypeError: Cannot read properties of null (reading 'messages')")
+	}
+	messages, _ := get(payload, "messages").([]any)
+	if len(messages) == 0 {
+		sendJSON(w, 400, obj{{"error", obj{{"message", "messages required"}}}})
+		return
+	}
+
+	modelKey := get(payload, "model")
+	if !truthy(modelKey) {
+		modelKey = defaultModel
+	}
+	model := defaultModel
+	if s, ok := modelKey.(string); ok && isModel(s) {
+		model = s
+	}
+	// OpenCode's reasoning_effort (variant picker) -> same model at that level, if agy offers it
+	effort := get(payload, "reasoning_effort")
+	if swapped := effortRE.ReplaceAllLiteralString(model, "-"+toStr(effort)); truthy(effort) && isModel(swapped) {
+		model = swapped
+	}
+	stream := truthy(get(payload, "stream"))
+	s := newSink(stream, "chatcmpl-"+uuid(), time.Now().Unix(), modelKey)
+	dispatchChat(payload, messages, model, latin1(strings.Join(r.Header.Values("X-Opencode-Session-Id"), ", ")), stream, s)
+	s.pump(w, r)
+}
+
+// dispatchChat hands the request to a live run waiting on its tool results, or starts one.
+func dispatchChat(payload any, messages []any, model, key string, stream bool, s *sink) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	// Resuming: trailing tool messages answer calls a live agy run is waiting on. OpenCode
+	// can put notices of its own after them (its tool catalog changed, a background command
+	// or a subagent finished): those are not a new request, they go to the model with the
+	// results.
+	end := len(messages)
+	var notes []string
+	for end > 0 && isNotice(messages[end-1]) {
+		notes = append([]string{jsTrim(textOf(get(messages[end-1], "content")))}, notes...)
+		end--
+	}
+	var toolMsgs []any
+	for i := end - 1; i >= 0 && get(messages[i], "role") == "tool"; i-- {
+		toolMsgs = append(toolMsgs, messages[i])
+	}
+	if len(toolMsgs) == 0 {
+		notes = nil
+	}
+	for _, t := range toolMsgs {
+		if id, _ := get(t, "tool_call_id").(string); runsByCall[id] != nil {
+			runsByCall[id].resume(toolMsgs, s, plain(messages), strings.Join(notes, "\n\n"))
+			return
+		}
+	}
+	for _, m := range messages {
+		if get(m, "role") == "tool" {
+			id, _ := get(m, "tool_call_id").(string)
+			if stale := runsByCall[id]; stale != nil && !stale.done {
+				logf("killing abandoned run %s", stale.name())
+				stale.kill("")
+			}
+		}
+	}
+
+	var tools []any
+	if tv := get(payload, "tools"); stream && truthy(tv) {
+		arr, ok := tv.([]any)
+		if !ok {
+			panic("TypeError: (payload.tools || []).filter is not a function")
+		}
+		for _, t := range arr {
+			if t == nil {
+				panic("TypeError: Cannot read properties of null (reading 'type')")
+			}
+			if fn := get(t, "function"); get(t, "type") == "function" && truthy(get(fn, "name")) {
+				tools = append(tools, fn)
+			}
+		}
+	}
+	noTools := len(tools) > 0 && noToolsAsked(messages)
+	if acpMode {
+		acpDispatch(messages, tools, model, key, s, noTools)
+		return
+	}
+	msgs := plain(messages)
+	fullPrompt := buildPrompt(messages, len(tools) > 0, true)
+	var found *conv
+	var delta []any
+	if key != "" {
+		found, delta = findConv(key, model, msgs)
+	}
+	if found != nil {
+		logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))
+	}
+	sysNow := sysText(messages)
+	sys := sha(sysNow)
+	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, fullPrompt: fullPrompt, sys: sys, prompt: fullPrompt}
+	if found != nil {
+		o.convID = found.id
+		o.prompt = resumePrompt(found, sys, sysNow, delta)
+	}
+	o.forbidTools(noTools)
+	startRun(o)
+}
+
+// isNotice: a user message that is one of OpenCode's own notices, not something the user
+// said: a single <system-update>, <shell …> (a background command ended) or <subagent …>
+// element. Taken for a new request, each one threw away the turn waiting on its tool
+// results and replayed the whole history into a new session.
+func isNotice(m any) bool {
+	if get(m, "role") != "user" {
+		return false
+	}
+	t := jsTrim(textOf(get(m, "content")))
+	tag := noticeRE.FindStringSubmatch(t)
+	return tag != nil && strings.HasSuffix(t, "</"+tag[1]+">")
+}
+
+var noticeRE = regexp.MustCompile(`^<(system-update|shell|subagent)[\s>]`)
+
+// noToolsAsked: the request's last message tells the model not to call tools. OpenCode's
+// compaction request does (and its retry): it carries the session's tool list all the same,
+// ignores any tool call in the answer and fails with "produced no summary". Such a turn
+// keeps its tools (the session is the same), but a call is answered at once with
+// noToolsNote instead of going to OpenCode, which would never answer it.
+func noToolsAsked(messages []any) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	last := messages[len(messages)-1]
+	return get(last, "role") == "user" && noToolsRE.MatchString(textOf(get(last, "content")))
+}
+
+var noToolsRE = regexp.MustCompile(`(?i)\bdo not (?:continue the task or )?call tools\b`)
+
+const noToolsNote = "Tool calls are disabled for this reply and will fail. Answer with text only."
+
+// resumePrompt is what a resumed conversation is sent: only the new messages.
+// Any instruction the user gives is the newest turn; say so, or a resumed conversation
+// keeps following whatever it settled into and the new instruction gets ignored.
+// Re-send the system prompt only when it changes,
+// but always say that the newest instruction wins.
+func resumePrompt(found *conv, sys, sysNow string, delta []any) string {
+	sysUpdate := ""
+	if found.sys != sys && sysNow != "" {
+		sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+	}
+	sysUpdate += "The latest user message replaces any earlier plan, style or format in this conversation. Follow it.\n\n"
+	return sysUpdate + buildPrompt(delta, false, false)
+}
+
+// handleMcp is a minimal MCP streamable-HTTP server (JSON responses only).
+func handleMcp(w http.ResponseWriter, r *http.Request) {
+	var run *run
+	var acpTools []any // ACP: the session's tools, served even while no turn is running
+	if acpMode {
+		mu.Lock()
+		sess := bridges[r.Header.Get("X-Agy-Bridge")]
+		if sess != nil {
+			run, acpTools = sess.turn, sess.tools
+		}
+		mu.Unlock()
+		if sess == nil {
+			sendJSON(w, 404, obj{{"error", obj{{"message", "unknown bridge session"}}}})
+			return
+		}
+	} else {
+		run = runForSocket(r.Context().Value(ctxKey{}).(*connState), listenPort)
+	}
+	body, err := io.ReadAll(r.Body)
+	var msg any
+	if err == nil {
+		msg, err = parseJSON(body)
+	}
+	if err != nil {
+		sendJSON(w, 400, obj{{"error", "bad json"}})
+		return
+	}
+	if msg == nil {
+		panic("TypeError: Cannot read properties of null (reading 'id')")
+	}
+	id := get(msg, "id")
+	reply := func(result any) {
+		sendJSON(w, 200, obj{{"jsonrpc", "2.0"}, {"id", id}, {"result", result}})
+	}
+	if id == undefined { // notification; Node answers with an empty chunked body, not Content-Length: 0
+		w.Header().Set("Transfer-Encoding", "chunked")
+		w.WriteHeader(202)
+		return
+	}
+	params := get(msg, "params")
+	switch get(msg, "method") {
+	case "initialize":
+		pv := get(params, "protocolVersion")
+		if !truthy(pv) {
+			pv = "2025-03-26"
+		}
+		reply(obj{{"protocolVersion", pv}, {"capabilities", obj{{"tools", obj{}}}}, {"serverInfo", obj{{"name", "opencode"}, {"version", "1.0.0"}}}})
+	case "ping":
+		reply(obj{})
+	case "tools/list":
+		tools := acpTools
+		if !acpMode && run != nil {
+			tools = run.tools
+		}
+		out := make([]any, len(tools))
+		for i, t := range tools {
+			desc, _ := get(t, "description").(string)
+			if get(t, "name") != "execute" { // execute's description carries the Code Mode tool catalog: keep it whole
+				desc = jsSlice(desc, descMax)
+			}
+			schema := get(t, "parameters")
+			if !truthy(schema) {
+				schema = obj{{"type", "object"}, {"properties", obj{}}}
+			}
+			out[i] = obj{{"name", get(t, "name")}, {"description", desc}, {"inputSchema", schema}}
+		}
+		if canWait(tools) {
+			out = append(out, waitToolSpec)
+		}
+		reply(obj{{"tools", out}})
+	case "tools/call":
+		callTool(w, r, run, params, id, reply)
+	default:
+		sendJSON(w, 200, obj{{"jsonrpc", "2.0"}, {"id", id}, {"error", obj{{"code", -32601}, {"message", "method not found"}}}})
+	}
+}
+
+func callTool(w http.ResponseWriter, r *http.Request, run *run, params, rpcID any, reply func(any)) {
+	mu.Lock()
+	if run == nil || run.done || len(run.tools) == 0 {
+		mu.Unlock()
+		reply(obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", "no OpenCode tools in this run"}}}}})
+		return
+	}
+	name, args := get(params, "name"), get(params, "arguments")
+	owner := ""
+	if run.acp && run.asess != nil {
+		owner = run.asess.id
+	}
+	run.arrived()
+	args = stripAgyArgs(run.tools, name, args)
+	if run.priming > 0 {
+		mu.Unlock()
+		reply(obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", primingNote}}}}})
+		return
+	}
+	if run.opts.noTools {
+		logf("run %s: %s call refused, the request forbids tools", run.name(), toStr(name))
+		mu.Unlock()
+		reply(obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", noToolsNote}}}}})
+		return
+	}
+	if name == "read" {
+		if owner != "" && isResultRead(args) {
+			run.alive()
+			mu.Unlock()
+			text := cachedResultRead(args, owner)
+			reply(obj{{"content", []any{obj{{"type", "text"}, {"text", text}}}}})
+			return
+		}
+		if text, ok := spillRead(args); ok {
+			run.alive() // a local read is activity the idle timer must see
+			if run.acp {
+				logf("acp %s: saved-output read answered locally", jsSlice(run.asess.id, 8))
+			}
+			mu.Unlock()
+			reply(obj{{"content", []any{obj{{"type", "text"}, {"text", text}}}}, {"isError", false}})
+			return
+		}
+	}
+	waits := canWait(run.tools)
+	if waits && name == waitTool {
+		p := run.heldCalls[toStr(get(args, "id"))]
+		mu.Unlock()
+		waitResult(r, run, p, owner, reply)
+		return
+	}
+	p := &parked{id: "call_" + strings.ReplaceAll(uuid(), "-", "")[:24], rpcID: rpcID, reply: make(chan obj, 1), since: time.Now()}
+	run.bridgeCall(name, args, p)
+	mu.Unlock()
+	var hold <-chan time.Time
+	if waits {
+		t := time.NewTimer(callHold)
+		defer t.Stop()
+		hold = t.C
+	}
+	select {
+	case body := <-p.reply:
+		sendJSON(w, 200, foldResultBody(body, owner))
+	case <-hold:
+		mu.Lock()
+		select {
+		case body := <-p.reply: // the result came at the same moment
+			mu.Unlock()
+			sendJSON(w, 200, foldResultBody(body, owner))
+			return
+		default:
+		}
+		run.hold(p)
+		logf("run %s: %s still open after %d s, held for %s", run.name(), toStr(name), int(callHold.Seconds()), waitTool)
+		mu.Unlock()
+		reply(stillRunning(p))
+	case <-r.Context().Done():
+		// agy stopped waiting: its MCP calls time out after three minutes
+		mu.Lock()
+		run.dropCall(p, toStr(name))
+		mu.Unlock()
+	}
+}
+
+// Remove CLI-added metadata unless the client tool declares the parameter itself.
+var agyOwnArgs = []string{"toolSummary", "toolAction", "waitForPreviousTools"}
+
+func stripAgyArgs(tools []any, name, args any) any {
+	o, ok := args.(obj)
+	if !ok {
+		return args
+	}
+	var props any
+	for _, t := range tools {
+		if get(t, "name") == name {
+			props = get(get(t, "parameters"), "properties")
+			break
+		}
+	}
+	out := o
+	for _, k := range agyOwnArgs {
+		if get(out, k) == undefined || get(props, k) != undefined {
+			continue
+		}
+		kept := make(obj, 0, len(out))
+		for _, e := range out {
+			if e.k != k {
+				kept = append(kept, e)
+			}
+		}
+		out = kept
+	}
+	return out
+}
+
+// waitResult answers a wait_result call: the held call's result as soon as it is there,
+// or stillRunning again after callHold.
+func waitResult(r *http.Request, run *run, p *parked, owner string, reply func(any)) {
+	if p == nil {
+		reply(obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", "no call with this id is waiting: its result was delivered already, or the id is wrong"}}}}})
+		return
+	}
+	t := time.NewTimer(callHold)
+	defer t.Stop()
+	select {
+	case body := <-p.reply:
+		mu.Lock()
+		delete(run.heldCalls, p.id)
+		mu.Unlock()
+		reply(get(foldResultBody(body, owner), "result")) // answer under this request's id
+	case <-t.C:
+		reply(stillRunning(p))
+	case <-r.Context().Done():
+	}
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
+		os.Exit(runRelay())
+	}
+	switch b := envStr("AGY_PROXY_BACKEND", "print"); b {
+	case "print":
+	case "acp":
+		acpMode = true
+	default:
+		die(fmt.Errorf("AGY_PROXY_BACKEND must be print or acp, not %q", b))
+	}
+	if b := acpBuiltins; b != "allow" && b != "deny" {
+		die(fmt.Errorf("AGY_PROXY_ACP_BUILTINS must be allow or deny, not %q", b))
+	}
+	proxyToken = loadToken()
+	tokenDigest = sha256.Sum256([]byte(proxyToken))
+	if err := os.MkdirAll(imgDir, 0o777); err != nil {
+		die(err)
+	}
+	if listenPort < 0 || listenPort > 65535 || listenPort != float64(int(listenPort)) {
+		die(fmt.Errorf("AGY_PROXY_PORT %s should be >= 0 and < 65536", jsNum(listenPort)))
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(int(listenPort))))
+	if errors.Is(err, syscall.EADDRINUSE) { // the line Node's uncaughtException handler logs
+		fmt.Fprintf(os.Stderr, "uncaught Error: listen EADDRINUSE: address already in use %s:%s\n", listenHost, jsNum(listenPort))
+		os.Exit(1)
+	}
+	if err != nil {
+		die(err)
+	}
+	logf("agy-proxy listening on http://%s:%s", listenHost, jsNum(listenPort))
+	if acpMode {
+		host, port, _ := net.SplitHostPort(ln.Addr().String())
+		if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
+			host = "127.0.0.1"
+		}
+		bridgeURL = "http://" + net.JoinHostPort(host, port) + "/mcp"
+		logf("backend acp, cwd %s, built-ins %s", acpCwd, acpBuiltins)
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+		go func() { // nothing may outlive the proxy: not agy acp, not the relays
+			<-sig
+			acpShutdown()
+			os.Exit(0)
+		}()
+	}
+	die(newServer().Serve(ln))
+}
+
+func newServer() *http.Server {
+	return &http.Server{
+		Handler: guarded(route),
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			cs := &connState{}
+			if a, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+				cs.port = a.Port
+			}
+			return context.WithValue(ctx, ctxKey{}, cs)
+		},
+		ReadHeaderTimeout: 60 * time.Second,
+		IdleTimeout:       5 * time.Second,
+	}
+}
