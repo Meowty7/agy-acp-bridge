@@ -147,7 +147,7 @@ share agy's on-disk namespace.
 | --- | --- |
 | [docs/configuration.md](docs/configuration.md) | Every environment variable and its default |
 | [docs/how-it-works.md](docs/how-it-works.md) | Sessions, tool relay, permission policy, batching, result folding, prompt trimming |
-| [docs/benchmarks.md](docs/benchmarks.md) | Measured time and tokens against the plain CLI, method and limits, other projects |
+| [docs/benchmarks.md](docs/benchmarks.md) | Measured time and tokens against the plain CLI, with methodology and limits |
 
 ## Development
 

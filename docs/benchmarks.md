@@ -62,29 +62,16 @@ A smoke test asked the model to read three files in one step. It did, in one mod
 apart), so the three reads reached the client one by one. The saving comes from fewer model calls,
 not from parallel tool execution.
 
-## Other projects
-
-Tested offline against a fake `agy` (no model, so no time or token numbers):
-
-| Project | What was checked | Result |
-| --- | --- | --- |
-| [shumengya/antigravity-acp-proxy](https://github.com/shumengya/antigravity-acp-proxy) (Go) | Its `run_tools_in_parallel` tool | One MCP call became three `tool_calls` in one HTTP response; the three results came back in order in one MCP reply. Unit tests pass. |
-| [system1970/opencode-antigravity-acp](https://github.com/system1970/opencode-antigravity-acp) (OpenCode plugin) | Pure ACP and Code Mode with OpenCode 2.4.5 | Pure ACP sent no MCP servers, Code Mode one; neither sent OpenCode's system prompt; the prompt reached agy unchanged. 68 tests pass. |
-
-Pure ACP should cost about what the CLI costs, since it sends neither OpenCode's prompt nor its
-tools; an explicit batch tool cuts client round trips. Neither has been measured with a real model.
-
 ## Which to use
 
 | Situation | Choice | Basis |
 | --- | --- | --- |
 | Exploration, many tool calls, inside OpenCode | this bridge | measured: −31% time |
 | Short edits, scripts, CI | `agy -p` | measured: ~40% fewer tokens, same time |
-| OpenCode UI at CLI cost | a Pure ACP plugin | design only, not measured |
 
 ## Limits
 
 One model, one repository, two tasks, three runs per cell. T1 was not repeated after prompt
 trimming. One idle snapshot after about a day of use showed roughly 9 MB RSS for the bridge,
-149 MB for the shared `agy acp` process and 14 relay processes. Memory was not compared with the
-other projects.
+149 MB for the shared `agy acp` process and 14 relay processes. No comparative memory benchmark
+was run.
