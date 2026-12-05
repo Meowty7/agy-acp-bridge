@@ -1,0 +1,49 @@
+# Configuration
+
+Everything is set through environment variables. The `AGY_PROXY_` prefix is kept from the
+project's earlier name so existing setups keep working.
+
+## Server
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGY_PROXY_BACKEND` | `print` | `acp`: one long-lived `agy acp` process (recommended). `print`: one `agy --print` process per turn. |
+| `AGY_PROXY_HOST` | `127.0.0.1` | Listen address. The bridge speaks plain HTTP; keep it on loopback. |
+| `AGY_PROXY_PORT` | `8788` | Listen port. |
+| `AGY_PROXY_TOKEN` | — | Local bearer token. Takes precedence over the token file. |
+| `AGY_PROXY_TOKEN_FILE` | `${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` | Token file, created on first start when missing. |
+| `AGY_PROXY_RUN_TTL_MS` | `1800000` | A turn with no activity for this long is cancelled. |
+| `AGY_PROXY_KEEPALIVE_MS` | `15000` | Send an SSE comment after this much silence on a stream. `0` disables it. |
+| `AGY_PROXY_PROMPT_MAX` | `180000` | Largest prompt text sent to agy in one piece. |
+| `AGY_PROXY_DESC_MAX` | `600` | Tool descriptions are cut to this many characters (agy reads every schema). |
+| `AGY_PROXY_CAVEMAN` | on | `0` drops the built-in "terse output" instruction. |
+| `AGY_PROXY_DEBUG` | off | Any value enables extra routing logs. |
+
+## ACP backend
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGY_PROXY_ACP_CWD` | `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/acp-cwd` | Working directory of agy and its sessions. Keep it out of `/tmp`: agy reads and writes there without asking. |
+| `AGY_PROXY_ACP_BUILTINS` | `deny` | `deny` declines agy's own tools (shell, file edits); only reads of the session's own tool schemas and saved output are allowed. `allow` lets them run. This is a permission policy, not an OS sandbox. |
+| `AGY_PROXY_ACP_SLOTS` | `16` | MCP server names (`ocb0`…) per `agy acp` process before it is replaced. |
+| `AGY_PROXY_ACP_TRIM` | `skills,mcp` | Shorten OpenCode's `<available_skills>` and `<mcp_instructions>` blocks to their names. `skills` or `mcp` alone, or `off`. |
+| `AGY_PROXY_ACP_HISTORY_IMAGE_THRESHOLD_BYTES` | `0` (off) | When a conversation is replayed in full and earlier images exceed this many base64 bytes, they are replaced by a placeholder. |
+| `AGY_PROXY_CALL_BATCH_MAX_MS` | `3000` | Keep a batch of tool calls open this long for calls agy has announced but not yet sent. `0` keeps only the 150 ms window. |
+| `AGY_PROXY_CALL_HOLD_MS` | `150000` | A tool call still running after this long answers "Still running" with an id for `wait_result` (agy drops MCP calls after three minutes). |
+
+## Tool results
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGY_PROXY_RESULT_CAP` | `8800` | Tool results longer than this many UTF-8 bytes are folded to head and tail; the full text is saved under `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/spills/` (mode 0600, removed after 24 h). `0` disables folding. |
+| `AGY_PROXY_SPILL_READ_MAX` | `8000` | Page size when the model reads a saved result back. |
+| `AGY_PROXY_READ_BUDGET` | `10` | Consecutive read calls before the model is nudged to act on what it has. |
+| `AGY_PROXY_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Where agy stores its own oversized outputs, which the bridge reads back locally. |
+
+## npm launcher
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGY_ACP_BRIDGE_BIN` | — | Use this binary instead of downloading one. |
+| `AGY_ACP_BRIDGE_CACHE` | `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge/<version>` | Where the downloaded binary is kept. |
+| `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | the GitHub release of the package version | Base URL holding the binaries and `SHA256SUMS` (for mirrors). |

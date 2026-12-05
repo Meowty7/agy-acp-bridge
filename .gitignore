@@ -4,3 +4,5 @@
 *.log
 /scratch/
 /.env
+/dist/
+node_modules/

@@ -1,0 +1,38 @@
+{
+  "name": "@meowty7/agy-acp-bridge",
+  "version": "0.1.0",
+  "description": "OpenAI-compatible bridge for the official Antigravity ACP CLI, with client-side MCP tools (Linux)",
+  "bin": {
+    "agy-acp-bridge": "bin/agy-acp-bridge.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Meowty7/agy-acp-bridge.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/Meowty7/agy-acp-bridge#readme",
+  "keywords": [
+    "antigravity",
+    "agy",
+    "acp",
+    "openai",
+    "mcp",
+    "opencode"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

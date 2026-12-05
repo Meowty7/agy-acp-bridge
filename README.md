@@ -2,71 +2,141 @@
 
 An OpenAI-compatible Go bridge for the official Antigravity ACP CLI, with client-side MCP tools.
 
-Use a local client that speaks Chat Completions to drive `agy acp`. The CLI handles model access and provider sign-in. The client supplies its tool schemas, executes the requested tools under its own permission policy, and returns their results.
+A client that speaks Chat Completions (for example OpenCode) drives `agy acp`. The CLI keeps
+model access and sign-in. The client sends its tool schemas, runs the tools the model asks for
+under its own permission rules, and sends the results back.
 
 ```text
-Client ── POST /v1/chat/completions ──► Go bridge ── ACP over stdio ──► agy acp
-                                          ▲                               │
-                                          └── POST /mcp ◄── stdio relay ◄─┘
-Client ◄── streamed tool_calls ───────── Go bridge
-Client ── tool results in next request ─► Go bridge ──► waiting relay
+Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio ──► agy acp ──► model
+   ▲                                       ▲                            │
+   │                                       └── POST /mcp ◄── relay ◄────┘  (tool calls)
+   └──── streamed tool_calls ──────────────┘
 ```
 
-## Build and check offline
+- One long-lived `agy acp` process shared by all conversations; only new messages are sent per turn.
+- The client's tools reach the model as MCP tools; agy's own built-in tools are declined by default.
+- Large tool results are folded to stay under agy's inline limit; the full text stays readable.
+- OpenCode's skill and MCP catalogs are shortened before they reach agy (about 11k tokens per model call).
+- Streams send SSE keep-alives, so long turns are not cut by idle timeouts.
 
-On Linux, with the Go toolchain specified in `go.mod` (Go 1.27) and a C compiler for the race detector:
+Measured against the plain `agy` CLI on the same model and tasks: about 31% faster on a multi-file
+exploration task, and about 1.7× the tokens on a short edit. See [docs/benchmarks.md](docs/benchmarks.md).
+
+**Linux only** (x86-64 and arm64). It relies on Linux process attributes and on `ss`.
+
+## Install
+
+You also need the official Antigravity CLI (`agy`), signed in, on `PATH`.
+
+**Go** (Go 1.27 or newer):
 
 ```sh
-go vet ./...
-go test -race ./...
-go build -o agy-acp-bridge .
+go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 ```
 
-The module uses only the standard library. The tests use synthetic messages, temporary loopback listeners, and stand-ins for `agy`; they need no provider account, credentials, or installed Antigravity CLI.
-
-## Connect a client
-
-For real requests, install the official Antigravity CLI separately, sign in through the CLI, and make `agy` available on `PATH`. Start the bridge in ACP mode:
+**npm, pnpm or Bun**, from the tarball attached to each GitHub release:
 
 ```sh
-AGY_PROXY_BACKEND=acp ./agy-acp-bridge
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
 ```
 
-Set the client's base URL to `http://127.0.0.1:8788/v1`. For its API key, use the bridge's local token. By default the bridge generates this token at first startup in `${XDG_CONFIG_HOME:-$HOME/.config}/agy-proxy/token`. This token authenticates local POST requests; it is separate from provider credentials.
+The package is a small launcher with no install scripts. On first run it downloads the Linux
+binary from the same release, checks it against `SHA256SUMS`, and caches it under
+`~/.cache/agy-acp-bridge/<version>/`. Details: [npm/README.md](npm/README.md).
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /health` | Returns `{"ok":true}` when the bridge is listening; does not check provider sign-in. |
-| `GET /v1/models` | Lists model identifiers known to this build. Availability depends on the CLI and account. |
-| `POST /v1/chat/completions` | Accepts `messages`, `model` and `stream`. Use `stream: true` for client tools. |
-| `POST /mcp` | Internal MCP endpoint for tool discovery and calls; the ACP relay identifies its session here. |
+**Prebuilt binary**: download `agy-acp-bridge-linux-amd64` or `-arm64` and `SHA256SUMS` from the
+[releases page](https://github.com/Meowty7/agy-acp-bridge/releases), then `sha256sum -c --ignore-missing SHA256SUMS`.
 
-POST requests require `Authorization: Bearer <local-token>`, `Content-Type: application/json`, and no browser `Origin`. For example, with the default token file:
+## Quick start
 
 ```sh
-curl http://127.0.0.1:8788/v1/chat/completions \
-  -H "Authorization: Bearer $(cat "${XDG_CONFIG_HOME:-$HOME/.config}/agy-proxy/token")" \
+AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
+```
+
+The bridge listens on `127.0.0.1` and writes a local bearer token to
+`${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` on first start. That token only protects the local
+HTTP API; it is not a provider credential.
+
+```sh
+curl http://127.0.0.1:8789/v1/chat/completions \
+  -H "Authorization: Bearer $(cat ~/.config/agy-proxy/token)" \
   -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"Reply with hello."}]}'
+  -d '{"model":"gemini-4-neon-medium","messages":[{"role":"user","content":"Reply with OK"}]}'
 ```
 
-For tool-enabled conversations, send a stable `X-Opencode-Session-Id` and the conversation history. When the stream finishes with `tool_calls`, append the assistant tool calls and one `role: "tool"` message per result, using its `tool_call_id`, then send the next request.
+### OpenCode
 
-## Configuration
+```jsonc
+{
+  "providers": {
+    "antigravity": {
+      "name": "Antigravity",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8789/v1",
+        "apiKey": "{file:~/.config/agy-proxy/token}"
+      },
+      "models": {
+        "gemini-4-neon-medium": { "name": "Gemini 4 Neon (Medium)", "capabilities": { "tools": true } }
+      }
+    }
+  }
+}
+```
 
-| Environment variable | Default | Use |
-| --- | --- | --- |
-| `AGY_PROXY_BACKEND` | `print` | Select `acp` for a persistent ACP process and a relay per tool-enabled session. `print` launches `agy --print` per turn and relies on separately configured MCP access and Linux `ss` for tool routing. |
-| `AGY_PROXY_HOST`, `AGY_PROXY_PORT` | `127.0.0.1`, `8788` | Local listening address. The bridge serves plain HTTP; use loopback. |
-| `AGY_PROXY_TOKEN`, `AGY_PROXY_TOKEN_FILE` | Generated file (above) | Supply a local bearer token or override the file location. The environment token takes precedence. |
-| `AGY_PROXY_ACP_CWD` | `${XDG_CACHE_HOME:-$HOME/.cache}/agy-proxy/acp-cwd` | Working directory for ACP sessions. Use a dedicated directory outside `/tmp`. |
-| `AGY_PROXY_ACP_BUILTINS` | `deny` | Decline CLI built-in tool permission requests except reads of the session's own schemas and saved output. `allow` permits built-ins. This policy applies to permission requests; it is not an OS sandbox. |
-| `AGY_PROXY_ACP_SLOTS` | `16` | Number of relay names per CLI process. The bridge recycles the idle process when the pool is exhausted. |
-| `AGY_PROXY_ACP_TRIM` | `skills,mcp` | Shorten recognized skill and MCP catalogs in system messages. Set `off` to preserve their full text. |
-| `AGY_PROXY_RESULT_CAP` | `8800` | Byte limit for inline ACP tool-result text. Longer results retain an excerpt and a path under the local `agy-proxy/spills` cache. `0` disables folding. |
+The model IDs your account offers are listed by `agy models`.
 
-## Scope and attribution
+### systemd user service
 
-This implements a subset of the OpenAI Chat Completions API. Non-streaming requests return text without client tool calls. The model list is static; unknown model IDs fall back to the bridge default. Run only one ACP bridge per CLI profile because relay names share the CLI's on-disk namespace.
+```ini
+[Unit]
+Description=agy-acp-bridge (ACP mode)
 
-Antigravity and its official `agy` CLI are separate from this independent bridge. This project does not distribute the CLI and is not affiliated with or endorsed by its provider or OpenAI.
+[Service]
+Environment=AGY_PROXY_BACKEND=acp
+Environment=AGY_PROXY_PORT=8789
+ExecStart=%h/go/bin/agy-acp-bridge
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+Make sure the service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names
+share agy's on-disk namespace.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable and its default |
+| [docs/how-it-works.md](docs/how-it-works.md) | Sessions, tool relay, permission policy, batching, result folding, prompt trimming |
+| [docs/benchmarks.md](docs/benchmarks.md) | Measured time and tokens against the plain CLI, method and limits, other projects |
+
+## Development
+
+```sh
+go vet ./... && go test -race ./...   # offline: a fake agy, loopback listeners, no account needed
+(cd npm && node --test test/)         # npm launcher
+scripts/release-assets.sh 0.1.0 dist  # Linux binaries, SHA256SUMS, npm tarball
+```
+
+Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+
+## Scope and terms
+
+This implements a subset of the OpenAI Chat Completions API (`/v1/chat/completions`,
+`/v1/models`). Non-streaming requests return text without client tool calls. Unknown model IDs fall
+back to the default model.
+
+Antigravity and its `agy` CLI belong to their provider. This independent project does not
+distribute the CLI and is not affiliated with or endorsed by its provider or OpenAI. You are
+responsible for using your account within the provider's terms; read the
+[Antigravity FAQ](https://antigravity.google/docs/faq) on third-party harnesses before using a
+personal subscription through any bridge.
+
+## License
+
+No license has been chosen yet. Until one is added, the default copyright rules apply.
