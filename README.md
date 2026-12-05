@@ -37,9 +37,9 @@ go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 **npm, pnpm or Bun**, from the tarball attached to each GitHub release:
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
 ```
 
 The package is a small launcher with no install scripts. On first run it downloads the Linux
@@ -68,6 +68,21 @@ curl http://127.0.0.1:8789/v1/chat/completions \
 
 ### OpenCode
 
+Generate the provider configuration for OpenCode V2:
+
+```sh
+agy-acp-bridge opencode-config
+```
+
+Merge `providers.antigravity` from the output into your project's `opencode.json` or
+`opencode.jsonc`, or into `~/.config/opencode/opencode.json` for user-wide access
+(`$XDG_CONFIG_HOME/opencode/` if set). Keep the rest of the file. The command only
+prints JSON; it does not read your token, edit configuration, or start a service.
+Use `--port` or `--token-file` if the running bridge uses a different port or token file.
+
+The generated catalog has one entry per model family, with effort variants where
+supported. For example, this is the Neon entry within the provider:
+
 ```jsonc
 {
   "providers": {
@@ -79,14 +94,33 @@ curl http://127.0.0.1:8789/v1/chat/completions \
         "apiKey": "{file:~/.config/agy-proxy/token}"
       },
       "models": {
-        "gemini-4-neon-medium": { "name": "Gemini 4 Neon (Medium)", "capabilities": { "tools": true } }
+        "gemini-4-neon": {
+          "name": "Gemini 4 Neon",
+          "modelID": "gemini-4-neon-medium",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"],
+            "reasoning": { "supported": true, "effort": ["low", "medium", "high", "xhigh"] }
+          },
+          "limit": { "context": 1000000, "output": 65536 }
+        }
       }
     }
   }
 }
 ```
 
-The model IDs your account offers are listed by `agy models`.
+Select `antigravity/gemini-4-neon#high` for high effort, for example. Without a variant,
+OpenCode sends the configured `modelID`, which uses medium effort. For other model families,
+set `modelID` to an ID listed by `agy models` and list only the effort levels it offers.
+To make Neon the default, run `agy-acp-bridge opencode-config --set-default` and
+also merge the top-level `model` field into the chosen scope. The usual output
+omits that field and leaves your current default in place.
+
+If you're upgrading from a catalog that lists each effort as a separate model,
+change saved agent or command selectors such as `antigravity/gemini-4-neon-high`
+to `antigravity/gemini-4-neon#high` before removing the old entries.
 
 ### systemd user service
 
@@ -120,10 +154,12 @@ share agy's on-disk namespace.
 ```sh
 go vet ./... && go test -race ./...   # offline: a fake agy, loopback listeners, no account needed
 node --test npm/test/launcher.test.js # npm launcher
-scripts/release-assets.sh 0.1.1 dist   # Linux binaries, SHA256SUMS, npm tarball
+scripts/release-assets.sh 0.2.0 dist  # Linux binaries, SHA256SUMS, npm tarball
 ```
 
-Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+Pushing a `v*` tag builds the assets and creates a draft release. Review the test results and
+attached binaries, checksums, and package tarball before publishing with
+`gh release edit <tag> --draft=false`.
 
 ## Scope and terms
 

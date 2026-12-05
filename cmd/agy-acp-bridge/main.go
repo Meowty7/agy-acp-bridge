@@ -614,6 +614,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
 		os.Exit(runRelay())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "opencode-config" {
+		if err := printOpenCodeConfig(os.Args[2:], os.Stdout); err != nil {
+			die(err)
+		}
+		return
+	}
 	switch b := envStr("AGY_PROXY_BACKEND", "print"); b {
 	case "print":
 	case "acp":

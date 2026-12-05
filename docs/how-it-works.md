@@ -42,10 +42,10 @@ Several tool calls from one model step should reach the client as one response w
 batched; in ACP mode a batch also stays open (up to `AGY_PROXY_CALL_BATCH_MAX_MS`) while a call agy
 has announced has not arrived yet.
 
-With agy 1.5.24 this rarely triggers: agy asks permission for the next MCP call only after the
-previous one finished, so calls arrive one after another. Each extra call costs about 200 ms; the
-policy text asks the model to put independent reads, searches and commands in the same step, which
-saves whole model rounds (several seconds each). See [benchmarks](benchmarks.md#parallel-calls).
+In a three-read smoke test on agy 1.5.24, agy asked permission for each MCP call only after the
+previous one finished. Calls arrived about 200 ms apart and did not batch. The policy text asks the
+model to put independent reads, searches and commands in the same model step, which can still
+reduce model calls. See [benchmarks](benchmarks.md#parallel-calls).
 
 ## Large results
 
@@ -58,5 +58,6 @@ paged reads of that file locally, without a round trip to the client.
 
 OpenCode's system prompt was 68 KB in one measured session; its `<available_skills>` list and
 `<mcp_instructions>` blocks were 47 KB of that. Both are reduced to names (`AGY_PROXY_ACP_TRIM`),
-which brought that prompt to 23 KB, about 11k tokens less on every model call. The model can still
+which brought that prompt to 23 KB. In the short-edit benchmark, uncached input fell from roughly
+39k to 27k tokens per task. The model can still
 load a skill by name and list an MCP server's tools with `search()` in OpenCode's Code Mode.

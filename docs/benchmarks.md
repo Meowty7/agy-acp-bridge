@@ -28,8 +28,9 @@ from the CLI's JSON). The tables show the median of three runs per cell.
 | T1 exploration | A, bridge | **68.6 s** (62–78) | **221k** (214–282k) | 5 | 7/7 ×3 |
 | T1 exploration | B, CLI | 98.9 s (86–106) | 328k (191–364k) | 10 | 7/7 ×3 |
 | T2 short edit, before prompt trimming | A, bridge | 32.7 s | 130k | 4 | 4/4 ×3 |
+| T2 short edit, original comparison | B, CLI | 32.3 s | 48k | 4 | 4/4 ×3 |
 | T2 short edit, with prompt trimming | A, bridge | 29.4 s | 83k | 4 | 4/4 ×3 |
-| T2 short edit | B, CLI | 28.0 s (23–35) | **48k** | 4 | 4/4 ×3 |
+| T2 short edit, repeat comparison | B, CLI | 28.0 s (23–35) | **48k** | 4 | 4/4 ×3 |
 
 - **T1:** the bridge was faster in every run. The model issued about four tool calls per model call,
   so it needed half as many model calls. Fresh (uncached) input was about the same (54k vs 51k);
@@ -84,5 +85,6 @@ tools; an explicit batch tool cuts client round trips. Neither has been measured
 ## Limits
 
 One model, one repository, two tasks, three runs per cell. T1 was not repeated after prompt
-trimming. Resident memory at idle after a day of use: bridge about 9 MB RSS, the shared
-`agy acp` about 149 MB; not compared with the other projects.
+trimming. One idle snapshot after about a day of use showed roughly 9 MB RSS for the bridge,
+149 MB for the shared `agy acp` process and 14 relay processes. Memory was not compared with the
+other projects.

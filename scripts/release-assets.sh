@@ -19,6 +19,6 @@ done
 pkg=$(mktemp -d)
 trap 'rm -rf "$pkg"' EXIT
 cp -R "$root/npm/bin" "$root/npm/package.json" "$pkg/"
-cp "$root/README.md" "$pkg/"
+cp "$root/npm/README.md" "$pkg/"
 (cd "$pkg" && npm pkg set version="$version" >/dev/null && npm pack --silent --pack-destination "$out" >/dev/null)
 ls -1 "$out"

@@ -9,10 +9,14 @@ the same version on first run, checks it against the release's `SHA256SUMS`, cac
 `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge/<version>/`, and then runs it with your arguments.
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.2.0/meowty7-agy-acp-bridge-0.2.0.tgz
 ```
+
+Run `agy-acp-bridge opencode-config` to print the OpenCode V2 provider block.
+See [OpenCode setup](https://github.com/Meowty7/agy-acp-bridge#opencode) for where
+to merge it and how to opt in to a default model.
 
 | Variable | Use |
 | --- | --- |
