@@ -26,4 +26,4 @@ jobs:
       - name: test
         run: go test -race ./...
       - name: npm launcher
-        run: node --test npm/test/
+        run: node --test npm/test/launcher.test.js

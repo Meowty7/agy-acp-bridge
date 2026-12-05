@@ -9,9 +9,9 @@ the same version on first run, checks it against the release's `SHA256SUMS`, cac
 `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge/<version>/`, and then runs it with your arguments.
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
 ```
 
 | Variable | Use |
@@ -20,4 +20,4 @@ bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1
 | `AGY_ACP_BRIDGE_CACHE` | Cache directory. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | Mirror holding the binaries and `SHA256SUMS`. |
 
-Tests: `node --test test/` (or `bun test test/`).
+Tests: `node --test test/launcher.test.js` (or `bun test test/launcher.test.js`).

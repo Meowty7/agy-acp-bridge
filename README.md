@@ -16,8 +16,8 @@ Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio �
 - One long-lived `agy acp` process shared by all conversations; only new messages are sent per turn.
 - The client's tools reach the model as MCP tools; agy's own built-in tools are declined by default.
 - Large tool results are folded to stay under agy's inline limit; the full text stays readable.
-- OpenCode's skill and MCP catalogs are shortened before they reach agy (about 11k tokens per model call).
-- Streams send SSE keep-alives, so long turns are not cut by idle timeouts.
+- OpenCode's skill and MCP catalogs are shortened before they reach agy. In the short-edit benchmark this saved about 12k uncached input tokens per task.
+- Streams send SSE keep-alives during long turns.
 
 Measured against the plain `agy` CLI on the same model and tasks: about 31% faster on a multi-file
 exploration task, and about 1.7× the tokens on a short edit. See [docs/benchmarks.md](docs/benchmarks.md).
@@ -37,9 +37,9 @@ go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 **npm, pnpm or Bun**, from the tarball attached to each GitHub release:
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.0/meowty7-agy-acp-bridge-0.1.0.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.1.1/meowty7-agy-acp-bridge-0.1.1.tgz
 ```
 
 The package is a small launcher with no install scripts. On first run it downloads the Linux
@@ -119,8 +119,8 @@ share agy's on-disk namespace.
 
 ```sh
 go vet ./... && go test -race ./...   # offline: a fake agy, loopback listeners, no account needed
-(cd npm && node --test test/)         # npm launcher
-scripts/release-assets.sh 0.1.0 dist  # Linux binaries, SHA256SUMS, npm tarball
+node --test npm/test/launcher.test.js # npm launcher
+scripts/release-assets.sh 0.1.1 dist   # Linux binaries, SHA256SUMS, npm tarball
 ```
 
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
