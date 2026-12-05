@@ -320,7 +320,8 @@ func TestHangUpStopsTheRunForWhicheverResponseItIsFeeding(t *testing.T) {
 // ---- runs against a stand-in agy (a shell script on PATH) ----
 
 const stubScript = `#!/bin/sh
-{ echo "ARGS: $*"; echo "CWD: $(pwd)"; echo "STDIN: $(cat)"; } >> "$STUB_LOG"
+# printf, not echo: dash's echo (the /bin/sh of Debian and Ubuntu) expands backslashes
+{ printf 'ARGS: %s\n' "$*"; printf 'CWD: %s\n' "$(pwd)"; printf 'STDIN: %s\n' "$(cat)"; } >> "$STUB_LOG"
 case "$STUB_MODE" in
 hang) exec sleep 30 ;;
 multi) # one answer and one result per user event
