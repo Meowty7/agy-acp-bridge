@@ -53,6 +53,85 @@ project's earlier name so existing setups keep working.
 
 With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of the process that starts the compiled bridge, as with the other bridge options.
 
+## Install and run
+
+### Project-only plugin
+
+The README's plugin command installs user-wide. For project-only use, put the same reference in
+that project's `opencode.json`:
+
+```json
+{
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"]
+}
+```
+
+### Standalone port and shell
+
+Standalone defaults to `print` on port 8788. To use ACP on port 8789:
+
+```sh
+AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
+```
+
+PowerShell:
+
+```powershell
+$env:AGY_PROXY_BACKEND="acp"; $env:AGY_PROXY_PORT="8789"; agy-acp-bridge
+```
+
+The local API uses plain HTTP on `127.0.0.1`; its bearer token is stored at
+`${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` (Windows: `%USERPROFILE%\.config\agy-proxy\token`).
+See [Server](#server) for token overrides. From Linux/macOS, send a smoke request:
+
+```sh
+curl http://127.0.0.1:8789/v1/chat/completions \
+  -H "Authorization: Bearer $(cat "${XDG_CONFIG_HOME:-$HOME/.config}/agy-proxy/token")" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gemini-4-neon-medium","messages":[{"role":"user","content":"Reply with OK"}]}'
+```
+
+### Go install and prebuilt binaries
+
+Go 1.27+ installs to `GOBIN`, or `GOPATH/bin` when `GOBIN` is unset. The `@latest` command
+currently installs v0.3.1; use `go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@main`
+or a checkout for current-source features. Release files use names such as
+`agy-acp-bridge-linux-amd64` (with OS/architecture suffixes; Windows files end in `.exe`). On Unix,
+run `chmod +x <filename>` then `./<filename>`; in PowerShell, run `.\<filename>.exe`. When using
+the downloaded file directly, replace `agy-acp-bridge` in the startup examples with its full path,
+keeping the environment variables shown there. You can also put the binary on `PATH` as
+`agy-acp-bridge`.
+
+### Manual OpenCode provider
+
+`agy-acp-bridge opencode-config` prints JSON only. Merge its `providers.antigravity` object into
+the user or project `opencode.json` or `opencode.jsonc` and preserve the rest of the file. The
+generated provider uses port 8789; standalone defaults to 8788 when `AGY_PROXY_PORT` is unset.
+Use `--port` to select another port and `--token-file` to select another token file. Unknown model
+IDs fall back to the bridge's default model. npm/pnpm/Bun tarball commands are in
+[`opencode/README.md`](../opencode/README.md).
+
+### systemd user service
+
+Adapt this unit to the installed binary path:
+
+```ini
+[Unit]
+Description=agy-acp-bridge (ACP mode)
+
+[Service]
+Environment=AGY_PROXY_BACKEND=acp
+Environment=AGY_PROXY_PORT=8789
+ExecStart=%h/go/bin/agy-acp-bridge
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+Ensure the service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names come
+from a fixed pool and can collide even when the bridges use different ports.
+
 ## Testing lean with the plugin
 
 The v0.3.1 plugin launcher downloads the v0.3.1 bridge, including when the plugin itself comes from
@@ -83,5 +162,5 @@ opencode --standalone` with that profile and checkout configured.
 
 The plugin reuses a recognized bridge only after verifying its token; if verification fails, setup
 errors. If another program occupies 8789, the default behavior is to start the plugin-managed bridge
-on a free port. When `port` is explicitly configured, the plugin tries that port and errors if it
-is occupied.
+on a free port. With an explicitly configured `port`, it reuses a recognized bridge if its token
+verifies and errors if another program occupies that port.
