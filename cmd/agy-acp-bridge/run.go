@@ -91,6 +91,7 @@ var (
 
 type parked struct {
 	id    string
+	tool  string
 	rpcID any
 	sent  bool      // OpenCode has seen this call
 	reply chan obj  // JSON-RPC response; the HTTP goroutine folds and serializes it outside mu
@@ -805,8 +806,9 @@ func (r *run) toolStep(u any) {
 
 // bridgeCall parks the MCP request and queues the call for OpenCode.
 func (r *run) bridgeCall(name, args any, p *parked) {
+	p.tool, _ = name.(string)
 	r.awaiting = append(r.awaiting, p)
-	if n, _ := name.(string); readish[n] {
+	if readish[p.tool] {
 		r.readStreak++
 	} else {
 		r.readStreak = 0
@@ -895,17 +897,22 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 			continue
 		}
 		text := "no result"
+		suffix := nudge
+		if i == last && len(notes) > 0 && notes[0] != "" {
+			suffix = "\n\n" + notes[0] + suffix
+		}
 		for _, t := range toolMsgs {
 			if get(t, "tool_call_id") == p.id {
-				text = textOf(get(t, "content"))
+				content := get(t, "content")
+				text = textOf(content)
+				if r.acp {
+					text = toonToolResult(p.tool, content, text, len(suffix))
+				}
 				break
 			}
 		}
-		if i == last && len(notes) > 0 && notes[0] != "" {
-			text += "\n\n" + notes[0]
-		}
 		delete(runsByCall, p.id)
-		p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"content", []any{obj{{"type", "text"}, {"text", text + nudge}}}}}}}
+		p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"content", []any{obj{{"type", "text"}, {"text", text + suffix}}}}}}}
 	}
 	r.awaiting = keep
 	if len(r.queued) > 0 {

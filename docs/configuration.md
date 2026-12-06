@@ -41,6 +41,7 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_SPILL_READ_MAX` | `8000` | Page size when the model reads a saved result back. |
 | `AGY_PROXY_READ_BUDGET` | `10` | Consecutive read calls before the model is nudged to act on what it has. |
 | `AGY_PROXY_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Where agy stores its own oversized outputs, which the bridge reads back locally. |
+| `AGY_PROXY_TOON_TOOLS` | — | Experimental; requires a build from current source. Comma-separated exact tool names enable TOON for matching live ACP client-tool responses (e.g. `AGY_PROXY_TOON_TOOLS=lookup_records`); choose only tools that return datasets. Built-in read, edit, and terminal tool names are excluded, but this does not cover every namespaced alias. Eligible text is at most 32 KiB and a complete JSON array of at least two flat objects with matching fields and representable scalar values. Conversion occurs only when TOON is smaller than compact JSON and the original result with notes fits `AGY_PROXY_RESULT_CAP` (when enabled), preserving normal handling and saving of long results. Protocol and schemas do not change. |
 
 ## npm launcher
 
@@ -49,6 +50,8 @@ project's earlier name so existing setups keep working.
 | `AGY_ACP_BRIDGE_BIN` | — | Use this binary instead of downloading one. For a plugin-managed bridge, set it in the environment used to start the OpenCode server. |
 | `AGY_ACP_BRIDGE_CACHE` | `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge` | Cache root, including for a custom path; the launcher stores binaries in `<root>/<version>/`. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | the GitHub release of the package version | Base URL holding the binaries and `SHA256SUMS` (for mirrors). |
+
+With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of the process that starts the compiled bridge, as with the other bridge options.
 
 ## Testing lean with the plugin
 

@@ -97,6 +97,52 @@ quota. Median components may not sum to the median total. In current source,
 lean is the default when `AGY_PROXY_ACP_BUILTINS=deny`; it does not support
 `AGY_PROXY_ACP_BUILTINS=allow`.
 
+## Experimental TOON tool results
+
+A local Linux x86-64 test used agy 1.5.25, Gemini 4 Neon Medium, a direct
+OpenAI-compatible streaming HTTP client, and the Go bridge in ACP lean mode.
+Each execution started and separately prewarmed the same bridge binary. In each
+paired run, the tool returned the same compact JSON array of 57 synthetic
+records with five scalar fields. Three rounds alternated `AGY_PROXY_TOON_TOOLS`
+unset and `AGY_PROXY_TOON_TOOLS=lookup_records`, and confirmed the
+representation agy actually received; no plugin was used for measurement.
+Both modes answered correctly in 3/3 runs, checking
+two conditions, the matching last ID, and the last record's description.
+
+| Mode | Total tokens, median | Input, uncached, median | Cache reads, median | Output, median | Wall time, median (range) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compact JSON | 9,651 | 5,295 | 2,814 | 1,572 | 14.721 s (12.650–32.324) |
+| TOON | 8,809 | 6,515 | 764 | 1,637 | 18.643 s (15.127–19.514) |
+
+Totals are from the actual ACP usage record at turn completion. Total tokens
+were 8.7% lower with TOON, while uncached input was 23% higher. Time ranges
+overlap, so no latency benefit is established; token counts are not quota
+measurements. Total includes cache reads, and component medians need not sum to
+the total median. Wall time covers the initial streaming request, synthetic
+tool call, and conclusion, but not prewarming. This single tabular task does not
+estimate general savings; the option is not enabled unless tool names are
+configured.
+
+### Additional model checks
+
+With the same binary on Linux and agy 1.5.25, we repeated the 57-record task
+for Sonnet 5.5 Low and Hydrogen Low. Per model, two pairs alternated JSON/TOON;
+each pair used a first query and an identical repeat in new sessions. A JSON/JSON
+control had two executions per model, for 10 runs total per model across A/B
+and control. The medians below use repeats only; all answers had the correct
+values.
+
+| Model | Uncached input, JSON → TOON | Cache reads, JSON → TOON | Total, JSON → TOON |
+| --- | ---: | ---: | ---: |
+| Sonnet 5.5 Low | 8,502 → 5,686.5 (−33%) | 5,066 → 5,070 | 13,796 → 10,956 |
+| Hydrogen Low | 5,814.5 → 6,938.5 (+19%) | 3,370 → 1,316 | 9,873.5 → 8,578 |
+
+In whole-response checks requiring JSON without prose, Sonnet produced valid
+output in 2/4 JSON runs and 0/4 TOON runs; its JSON/JSON control passed 1/2.
+Hydrogen passed 10/10, including its control. The results differ by model and
+format check; they do not establish general token, latency, or quota benefits,
+or support changing the default.
+
 ## Memory footprint
 
 This separate Linux x86-64 test used the bridge built from `35adfda` (lean by

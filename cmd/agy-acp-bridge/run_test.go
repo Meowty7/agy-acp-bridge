@@ -240,6 +240,67 @@ func TestResultWithoutAMatchingToolMessageSaysSo(t *testing.T) {
 	}
 }
 
+func TestACPToonToolResult(t *testing.T) {
+	const rows = `[{"ticket_id":1,"assigned_department":"sales","active":true},{"ticket_id":2,"assigned_department":"support","active":false},{"ticket_id":3,"assigned_department":"sales","active":true}]`
+	const encoded = "TOON:\n[3]{active,assigned_department,ticket_id}:\n  true,sales,1\n  false,support,2\n  true,sales,3"
+	const note = "OpenCode note."
+	unsafeNumber := strings.Replace(rows, `"ticket_id":1`, `"ticket_id":9007199254740993`, 1)
+	negativeZero := strings.Replace(rows, `"ticket_id":1`, `"ticket_id":-0`, 1)
+	duplicateField := strings.Replace(rows, `"ticket_id":1`, `"ticket_id":1,"ticket_id":2`, 1)
+	mixedRows := strings.Replace(rows, `"ticket_id":1`, `"other_id":1`, 1)
+	for _, tc := range []struct {
+		name, allowed, tool, input, want string
+		acp                              bool
+	}{
+		{"off by default", "", "lookup", rows, rows, true},
+		{"uniform records", "history, lookup", "lookup", rows, encoded, true},
+		{"print backend", "lookup", "lookup", rows, rows, false},
+		{"file contents", "read", "read", rows, rows, true},
+		{"terminal output", "bash", "bash", rows, rows, true},
+		{"unlisted namespaced tool", "lookup", "filesystem_read_file", rows, rows, true},
+		{"mixed records", "lookup", "lookup", mixedRows, mixedRows, true},
+		{"unsafe number", "lookup", "lookup", unsafeNumber, unsafeNumber, true},
+		{"negative zero", "lookup", "lookup", negativeZero, negativeZero, true},
+		{"duplicate field", "lookup", "lookup", duplicateField, duplicateField, true},
+		{"invalid JSON", "lookup", "lookup", rows + "partial", rows + "partial", true},
+		{"not shorter", "lookup", "lookup", `[{"x":1},{"x":2}]`, `[{"x":1},{"x":2}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGY_PROXY_TOON_TOOLS", tc.allowed)
+			r, _ := newTestRun()
+			r.acp = tc.acp
+			p := &parked{id: "p", rpcID: 1.0, sent: true, reply: make(chan obj, 1)}
+			mu.Lock()
+			r.bridgeCall(tc.tool, nil, p)
+			r.queued = nil
+			r.resume([]any{toolMsg("p", tc.input)}, newSink(true, "i", 1, "m"), nil, note)
+			r.kill("")
+			mu.Unlock()
+			body := <-p.reply
+			parts, _ := get(get(body, "result"), "content").([]any)
+			if len(parts) != 1 || get(parts[0], "text") != tc.want+"\n\n"+note {
+				t.Fatalf("got %s; want %q plus note", stringify(body), tc.want)
+			}
+		})
+	}
+	t.Run("preserves folding of original", func(t *testing.T) {
+		t.Setenv("AGY_PROXY_TOON_TOOLS", "lookup")
+		savedCap := resultCap
+		resultCap = len(rows) // The original only exceeds the cap once its note is attached.
+		t.Cleanup(func() { resultCap = savedCap })
+		if got := toonToolResult("lookup", rows, rows, len(note)+2); got != rows {
+			t.Fatalf("result that will be folded must stay intact: %q", got)
+		}
+	})
+	t.Run("requires actual text", func(t *testing.T) {
+		t.Setenv("AGY_PROXY_TOON_TOOLS", "lookup")
+		content := []any{obj{{"type", "text"}, {"text", []any{rows}}}}
+		if got := toonToolResult("lookup", content, textOf(content), 0); got != rows {
+			t.Fatalf("coerced result must stay intact: %q", got)
+		}
+	})
+}
+
 func TestReadBudgetNudge(t *testing.T) {
 	saved := readBudget
 	defer func() { readBudget = saved }()

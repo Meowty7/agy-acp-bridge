@@ -119,6 +119,15 @@ que no haya un puente existente; consulta el [ejemplo de puerto del plugin](docs
 `opencode --standalone` por sí solo no evita que se reutilice un puente en el puerto configurado
 (8789 de forma predeterminada).
 
+ACP lean sigue siendo el modo predeterminado con las herramientas nativas denegadas. TOON es
+experimental y permanece desactivado salvo que `AGY_PROXY_TOON_TOOLS` indique, con nombres exactos
+separados por comas, herramientas que devuelvan tablas JSON planas, por ejemplo
+`AGY_PROXY_TOON_TOOLS=lookup_records` (nombre ficticio); se aplica a los resultados de esa herramienta
+en solicitudes de cualquier modelo, no por modelo. Para usarlo con o sin el plugin, compila desde
+fuente; v0.3.1 no lo incluye. Consulta la [configuración](docs/configuration.md#tool-results) y los
+[benchmarks experimentales de TOON](docs/benchmarks.md#experimental-toon-tool-results); el uso de
+caché varió entre modelos.
+
 Para desinstalarlo, ejecuta `opencode plugin remove` con la misma cadena que instalaste, por
 ejemplo `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`.
 Después borra:

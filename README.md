@@ -116,6 +116,14 @@ bridge, configure a free plugin `port` or ensure no bridge already exists; see t
 [plugin port example](docs/configuration.md#testing-lean-with-the-plugin). `opencode --standalone`
 alone does not prevent reuse of an existing bridge on the configured port (8789 by default).
 
+ACP lean remains the default with built-ins denied. Experimental TOON is off unless
+`AGY_PROXY_TOON_TOOLS` names, as exact comma-separated values, tools that return flat JSON tables,
+for example `AGY_PROXY_TOON_TOOLS=lookup_records` (fictional name); it applies to that tool's
+results for requests from any model, not per model. To use it with or without the plugin, build
+from source; v0.3.1 does not include it. See [configuration](docs/configuration.md#tool-results)
+and [experimental TOON benchmarks](docs/benchmarks.md#experimental-toon-tool-results); cache use
+varied across models.
+
 To uninstall, run `opencode plugin remove` with the same string you installed, for example
 `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`. Then
 delete:
