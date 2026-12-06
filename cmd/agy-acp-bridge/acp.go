@@ -97,6 +97,10 @@ type asess struct {
 }
 
 func toolsKey(tools []any) string {
+	if acpLean() {
+		// Descriptions can carry the Code Mode catalog even when schemas are unchanged.
+		return sha(stringify(tools))
+	}
 	names := make([]string, len(tools))
 	for i, t := range tools {
 		names[i] = toStr(get(t, "name"))
@@ -116,6 +120,16 @@ func acpSpawn() (*acpChild, error) {
 	}
 	cmd := exec.Command("agy", "acp")
 	cmd.Dir = acpCwd
+	workspace := ""
+	if acpLean() {
+		var err error
+		workspace, err = leanWorkspace()
+		if err != nil {
+			return nil, fmt.Errorf("prepare lean ACP agent: %w", err)
+		}
+		cmd.Dir = workspace
+		cmd.Args = append(cmd.Args, "--agent", leanAgentName, "--include-default-customizations=false")
+	}
 	for _, e := range os.Environ() { // the bearer token is for relays, which are given it explicitly
 		if !strings.HasPrefix(e, "AGY_PROXY_TOKEN=") {
 			cmd.Env = append(cmd.Env, e)
@@ -127,6 +141,9 @@ func acpSpawn() (*acpChild, error) {
 	errp, _ := cmd.StderrPipe()
 	kill, err := startChild(cmd)
 	if err != nil {
+		if workspace != "" {
+			os.RemoveAll(workspace)
+		}
 		return nil, errors.New(spawnErr(err))
 	}
 	c := &acpChild{cmd: cmd, pid: cmd.Process.Pid, kill: kill, in: in, pend: map[int]chan rpcRes{}, exited: make(chan struct{})}
@@ -168,6 +185,9 @@ func acpSpawn() (*acpChild, error) {
 		wg.Wait()
 		cmd.Wait()
 		c.kill() // whatever of its group is left
+		if workspace != "" {
+			os.RemoveAll(workspace)
+		}
 		mu.Lock()
 		c.dead = true
 		why := fmt.Sprintf("agy acp exited: %s", jsSlice(jsTrim(utf8Lossy(c.stderr)), 300))
@@ -346,7 +366,7 @@ func (c *acpChild) permission(p any) any {
 		// an allowed call of the session's own tool is on its way to /mcp (see callBatchMax)
 		if id, _ := get(tc, "toolCallId").(string); !allow {
 			sess.turn.settle(id)
-		} else if ownTool(sess, toStr(get(tc, "name"))) {
+		} else if ownMCPCall(sess, tc) {
 			sess.turn.announce(id)
 		}
 	}
@@ -369,12 +389,36 @@ func ownTool(sess *asess, name string) bool {
 	return sess.slot != "" && strings.HasPrefix(name, "mcp_"+sess.slot+"_")
 }
 
+func ownMCPCall(sess *asess, call any) bool {
+	name := toStr(get(call, "name"))
+	if ownTool(sess, name) {
+		return true
+	}
+	if !acpLean() || name != "call_mcp_tool" || sess.slot == "" {
+		return false
+	}
+	input := get(call, "rawInput")
+	if get(input, "ServerName") != sess.slot {
+		return false
+	}
+	tool, _ := get(input, "ToolName").(string)
+	if tool == "" {
+		return false
+	}
+	for _, offered := range sess.tools {
+		if get(offered, "name") == tool {
+			return true
+		}
+	}
+	return tool == waitTool && canWait(sess.tools)
+}
+
 func acpAllowed(sess *asess, tc any) bool {
 	name := toStr(get(tc, "name"))
 	switch {
-	case ownTool(sess, name):
+	case ownMCPCall(sess, tc):
 		return true
-	case strings.HasPrefix(name, "mcp_"):
+	case strings.HasPrefix(name, "mcp_"), acpLean() && name == "call_mcp_tool":
 		return false
 	case acpBuiltins == "allow":
 		return true
@@ -457,10 +501,10 @@ func (c *acpChild) onUpdate(params any) {
 // not ended (mu held): the open batch waits for those (see callBatchMax in run.go).
 func (r *run) noteCall(sess *asess, u any) {
 	id, _ := get(u, "toolCallId").(string)
-	switch name, _ := get(u, "name").(string); {
+	switch {
 	case get(u, "status") == "completed" || get(u, "status") == "failed":
 		r.settle(id)
-	case ownTool(sess, name):
+	case ownMCPCall(sess, u):
 		r.announce(id)
 	}
 }
@@ -802,9 +846,8 @@ func (r *run) acpTurn() {
 		if res.err == "" && !r.done && round == 0 && stop == "end_turn" && !r.sawText && len(r.declined) > 0 {
 			// The model stopped after a declined call without saying anything (it reads
 			// "User declined" as the user's answer); tell it once why, in the session.
-			text = "System: your call to " + strings.Join(r.declined, ", ") + " was declined automatically: " +
-				"built-in and foreign tools are disabled in this session; it was not the user's decision. " +
-				"Do what was asked with the matching mcp_ocb tool instead, or answer without it."
+			text = "System: these calls were declined automatically by the bridge: " + strings.Join(r.declined, ", ") +
+				". This was not the user's decision. Use a suitable advertised tool if available, or reply in text."
 			if o.noTools {
 				text = "System: your call to " + strings.Join(r.declined, ", ") + " was declined automatically. " + noToolsNote
 			}
@@ -954,11 +997,22 @@ func (s *asess) servers() []any {
 		{"env", []any{env("AGY_BRIDGE_URL", bridgeURL), env("AGY_BRIDGE_ID", s.bridge), env("AGY_BRIDGE_TOKEN", proxyToken)}}}}
 }
 
+func acpSystemAppend(params obj, text string) obj {
+	if text == "" {
+		return params
+	}
+	return append(append(obj{}, params...), kv{"_meta", obj{{"antigravity", obj{{"systemPrompt", obj{{"append", text}}}}}}})
+}
+
 // acpOpen returns the session this turn runs on, open in c: the one the matched
 // conversation holds (reopened with session/resume, then session/load, when its process
 // is gone), else a new one primed with the full history.
 func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	o := &r.opts
+	systemPrompt := o.sysText
+	if acpLean() && slot != "" {
+		systemPrompt += "\nUse only the MCP server named " + stringify(slot) + " for this session."
+	}
 	mu.Lock()
 	sess := acpSess[o.convID]
 	if o.convID != "" && sess != nil && sess.child == c {
@@ -974,6 +1028,9 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		sess.tools = o.tools
 		mu.Unlock()
 		params := obj{{"sessionId", sess.id}, {"cwd", acpCwd}, {"mcpServers", sess.servers()}}
+		if acpLean() {
+			params = acpSystemAppend(params, systemPrompt)
+		}
 		var res any
 		var err error
 		for _, m := range []string{"session/resume", "session/load"} {
@@ -1007,16 +1064,12 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	bridges[sess.bridge] = sess
 	mu.Unlock()
 	params := obj{{"cwd", acpCwd}, {"mcpServers", sess.servers()}}
-	withSys := params
-	if o.sysText != "" {
-		withSys = append(append(obj{}, params...), kv{"_meta", obj{{"antigravity", obj{{"systemPrompt", obj{{"append", o.sysText}}}}}}})
-	}
-	res, err := c.callT("session/new", withSys, time.Minute)
-	if err != nil && o.sysText != "" {
+	res, err := c.callT("session/new", acpSystemAppend(params, systemPrompt), time.Minute)
+	if err != nil && systemPrompt != "" {
 		// the policy text did not go in through append: say it in the prompt instead
 		logf("acp session/new with systemPrompt.append failed (%s); sending it in the prompt", jsSlice(err.Error(), 120))
 		if res, err = c.callT("session/new", params, time.Minute); err == nil {
-			o.fullPrompt = "System: " + o.sysText + "\n\n" + o.fullPrompt
+			o.fullPrompt = "System: " + systemPrompt + "\n\n" + o.fullPrompt
 			o.prompt = o.fullPrompt
 		}
 	}
@@ -1063,6 +1116,9 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)
 	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
+	if acpLean() && len(tools) > 0 {
+		o.sysText += "\n\n" + leanToolGuide(tools)
+	}
 	if found != nil {
 		logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))
 		o.convID = found.id

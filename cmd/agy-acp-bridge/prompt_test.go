@@ -3,10 +3,44 @@ package main
 import (
 	"encoding/base64"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+func TestResponseStyleFromEnvironment(t *testing.T) {
+	if want, child := os.LookupEnv("TEST_WANT_RESPONSE_STYLE"); child {
+		for _, prompt := range []string{acpIntro(true), buildPrompt(nil, true, true)} {
+			if !strings.Contains(strings.ToLower(prompt), "opencode") {
+				t.Fatalf("style setting removed tool guidance: %q", prompt)
+			}
+			if want == "" {
+				if strings.Contains(prompt, cavemanText) || strings.Contains(prompt, "Use numbered paragraphs.") {
+					t.Fatalf("style should be disabled: %q", prompt)
+				}
+			} else if !strings.Contains(prompt, want) {
+				t.Fatalf("prompt missing configured style %q: %q", want, prompt)
+			}
+		}
+		return
+	}
+
+	for _, tc := range []struct{ name, custom, disabled, want string }{
+		{"custom", "  Use numbered paragraphs.  ", "", "Use numbered paragraphs."},
+		{"blank uses default", " \t ", "", cavemanText},
+		{"opt-out overrides custom", "Use numbered paragraphs.", "0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestResponseStyleFromEnvironment$")
+			cmd.Env = append(os.Environ(), "TEST_WANT_RESPONSE_STYLE="+tc.want,
+				"AGY_PROXY_STYLE="+tc.custom, "AGY_PROXY_CAVEMAN="+tc.disabled)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		})
+	}
+}
 
 func TestBuildPrompt(t *testing.T) {
 	exp := loadExpected(t)
@@ -37,7 +71,7 @@ func TestImageIsSavedWhereThePromptSays(t *testing.T) {
 	imgDir = t.TempDir()
 	const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 	got := partText(mustParse(t, `{"type":"image_url","image_url":{"url":"data:image/png;base64,`+b64+`"}}`))
-	m := regexp.MustCompile(`^\n\[Attached image: (\S+\.png) — open it with read_file\]\n$`).FindStringSubmatch(got)
+	m := regexp.MustCompile(`^\n\[Attached image: (.+\.png)\]\n$`).FindStringSubmatch(got)
 	if m == nil {
 		t.Fatalf("unexpected text %q", got)
 	}

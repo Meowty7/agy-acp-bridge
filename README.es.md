@@ -88,6 +88,21 @@ Qué hace el plugin:
   Si otro programa ocupa ese puerto, el plugin arranca su propio puente en un puerto libre.
 - **No toca:** tu modelo predeterminado ni una entrada `providers.antigravity` existente.
 
+Para personalizar el estilo de respuesta, define `AGY_PROXY_STYLE` antes de arrancar el puente;
+se ignora si está vacío o solo contiene espacios. `AGY_PROXY_CAVEMAN=0` desactiva el estilo y tiene
+prioridad. Estos ajustes solo cambian la presentación de las respuestas, no las instrucciones de
+herramientas. Un puente iniciado por el plugin hereda el entorno de OpenCode; si se reutiliza uno,
+configura el entorno del servicio que lo inicia. `AGY_PROXY_CAVEMAN=0` funciona en v0.3.1;
+`AGY_PROXY_STYLE` requiere compilar el código fuente actual.
+
+Para usar un agente ACP mínimo, define `AGY_PROXY_ACP_LEAN=1` en el entorno del puente antes de
+iniciarlo (el entorno de OpenCode si lo administra el plugin, o el del servicio si se reutiliza un
+puente). El puente inicia `agy` con un agente mínimo en un directorio temporal y desactiva las
+personalizaciones y herramientas nativas, pero conserva las instrucciones del cliente y las
+herramientas MCP. Las herramientas integradas de ACP se deniegan de forma predeterminada; este modo
+no se puede combinar con `AGY_PROXY_ACP_BUILTINS=allow`. Esta opción requiere compilar el código
+fuente actual y no está disponible en v0.3.1.
+
 Para desinstalarlo, ejecuta `opencode plugin remove` con la misma cadena que instalaste, por
 ejemplo `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`.
 Después borra:

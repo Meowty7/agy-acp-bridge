@@ -267,6 +267,15 @@ func TestACPToolRoundTripThroughTheRelay(t *testing.T) {
 }
 
 func TestACPConcurrentSessionsDoNotCrossTheirToolCalls(t *testing.T) {
+	t.Run("direct", checkACPConcurrentTools)
+	t.Run("lean", func(t *testing.T) {
+		t.Setenv("AGY_PROXY_ACP_LEAN", "1")
+		t.Setenv("FAKE_LAZY_TOOLS", "1")
+		checkACPConcurrentTools(t)
+	})
+}
+
+func checkACPConcurrentTools(t *testing.T) {
 	e := startACP(t)
 	var wg sync.WaitGroup
 	got := make([]string, 2)
@@ -293,7 +302,14 @@ func TestACPConcurrentSessionsDoNotCrossTheirToolCalls(t *testing.T) {
 	ids := map[string]bool{}
 	for _, p := range e.in("session/new") {
 		s := get(p, "mcpServers").([]any)[0]
-		names[toStr(get(s, "name"))] = true
+		name := toStr(get(s, "name"))
+		names[name] = true
+		if os.Getenv("AGY_PROXY_ACP_LEAN") == "1" {
+			prompt := toStr(get(get(get(get(p, "_meta"), "antigravity"), "systemPrompt"), "append"))
+			if !strings.Contains(prompt, "Use only the MCP server named "+strconv.Quote(name)) {
+				t.Errorf("session %s did not receive its MCP server name", name)
+			}
+		}
 		for _, kv := range get(s, "env").([]any) {
 			if get(kv, "name") == "AGY_BRIDGE_ID" {
 				ids[toStr(get(kv, "value"))] = true
@@ -302,6 +318,59 @@ func TestACPConcurrentSessionsDoNotCrossTheirToolCalls(t *testing.T) {
 	}
 	if len(names) != 2 || len(ids) != 2 {
 		t.Errorf("sessions must have their own server name and bridge id: %v %v", names, ids)
+	}
+}
+
+func TestACPLeanAgentRestoresToolSchemaAfterChildExit(t *testing.T) {
+	t.Setenv("AGY_PROXY_ACP_LEAN", "1")
+	e := startACP(t, "FAKE_RESUME_FAIL", "resume")
+	u1, a1, u2 := um("MODE:echo <<one>>"), am("one"), um("MODE:echo <<two>>")
+	e.post("k", body("["+u1+"]", toolsA))
+	e.post("k", body("["+u1+","+a1+","+um("MODE:die")+"]", toolsA))
+	r := parseReply(t, e.post("k", body("["+u1+","+a1+","+u2+"]", toolsA)))
+	if r.text != "two" || e.count("EV lean agent") != 2 {
+		t.Errorf("lean agent should start twice and recover: %q", r.text)
+	}
+	for _, method := range []string{"session/new", "session/load"} {
+		params := e.in(method)
+		if len(params) != 1 {
+			t.Fatalf("%s: got %d calls", method, len(params))
+		}
+		prompt := toStr(get(get(get(get(params[0], "_meta"), "antigravity"), "systemPrompt"), "append"))
+		if !strings.Contains(prompt, `alpha: {"type":"object","properties":{"x":{"type":"number"}}}`) {
+			t.Errorf("%s: tool schema missing from %q", method, prompt)
+		}
+	}
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	u3 := um("other schema")
+	e.post("k", body("["+u1+","+a1+","+u2+","+am("two")+","+u3+"]", changed))
+	if len(e.in("session/new")) != 2 {
+		t.Error("a changed schema must start a fresh lean session")
+	}
+	newCatalog := strings.Replace(changed, `"description":"d"`, `"description":"new catalog"`, 1)
+	e.post("k", body("["+u1+","+a1+","+u2+","+am("two")+","+u3+","+am("ok")+","+um("other catalog")+"]", newCatalog))
+	if len(e.in("session/new")) != 3 {
+		t.Error("a changed tool description must start a fresh lean session")
+	}
+}
+
+func TestACPLeanMCPPermissionMatchesSessionAndTool(t *testing.T) {
+	t.Setenv("AGY_PROXY_ACP_LEAN", "1")
+	sess := &asess{slot: "ocb2", tools: []any{obj{{"name", "alpha"}}}}
+	for _, tc := range []struct {
+		server, tool string
+		allowed      bool
+	}{
+		{"ocb2", "alpha", true},
+		{"ocb2", waitTool, true},
+		{"ocb2", "other", false},
+		{"ocb3", "alpha", false},
+		{"", "alpha", false},
+	} {
+		call := obj{{"name", "call_mcp_tool"}, {"rawInput", obj{{"ServerName", tc.server}, {"ToolName", tc.tool}}}}
+		if got := acpAllowed(sess, call); got != tc.allowed {
+			t.Errorf("%q/%q: got %v, want %v", tc.server, tc.tool, got, tc.allowed)
+		}
 	}
 }
 
@@ -317,8 +386,15 @@ func TestACPPermissionPolicy(t *testing.T) {
 		}
 	})
 	t.Run("a built-in is allowed with AGY_PROXY_ACP_BUILTINS=allow, shown as reasoning", func(t *testing.T) {
-		if r, e := run(t, "allow", "MODE:builtin"); r.text != "builtin:allowed" || !strings.Contains(r.think, "▸ run_command {\"CommandLine\":\"echo hi\"}") || !strings.Contains(r.think, "out-of-run_command") || e.count("EV permission run_command true") != 1 {
+		r, e := run(t, "allow", "MODE:builtin")
+		if r.text != "builtin:allowed" || !strings.Contains(r.think, "▸ run_command {\"CommandLine\":\"echo hi\"}") || !strings.Contains(r.think, "out-of-run_command") || e.count("EV permission run_command true") != 1 {
 			t.Errorf("%+v", r)
+		}
+		app := toStr(get(get(get(get(e.in("session/new")[0], "_meta"), "antigravity"), "systemPrompt"), "append"))
+		for _, misleading := range []string{"read, edit", "Use them for all real work", "asks before they run", "150 seconds"} {
+			if strings.Contains(app, misleading) {
+				t.Errorf("guidance promises %q: %s", misleading, app)
+			}
 		}
 	})
 	for _, b := range []string{"deny", "allow"} {
@@ -335,6 +411,14 @@ func TestACPPermissionPolicy(t *testing.T) {
 		}
 		if !strings.Contains(toStr(get(get(get(get(e.in("session/new")[0], "_meta"), "antigravity"), "systemPrompt"), "append")), "declined automatically") {
 			t.Error("the system prompt must explain declined built-ins")
+		}
+	})
+	t.Run("an MCP rejection does not imply that built-ins are disabled", func(t *testing.T) {
+		r, e := run(t, "allow", "MODE:silent <<global>>")
+		p := promptTexts(e)
+		if r.text != "switched" || len(p) != 2 || !strings.Contains(p[1], "mcp_opencode_read") ||
+			strings.Contains(p[1], "built-in") {
+			t.Errorf("%+v %q", r, p)
 		}
 	})
 }
@@ -603,7 +687,7 @@ func TestACPSystemPromptIsInThePromptNotInAppend(t *testing.T) {
 		r := parseReply(t, e.post("k", body("["+sysMsg+","+um("MODE:echo <<ok>>")+"]", toolsA)))
 		app := toStr(appendOf(e, 0))
 		p := promptTexts(e)[0]
-		if r.text != "ok" || strings.Contains(app, "available_skills") || !strings.Contains(app, "mcp_ocb") || len(app) > 3000 {
+		if r.text != "ok" || strings.Contains(app, "available_skills") || !strings.Contains(app, "this session's MCP server") || len(app) > 3000 {
 			t.Errorf("append must hold only the proxy's policy: %d bytes", len(app))
 		}
 		if !strings.HasPrefix(p, "System: # Role\n") || !strings.Contains(p, "</mcp_instructions>\n\n\nUser: MODE:echo <<ok>>") {

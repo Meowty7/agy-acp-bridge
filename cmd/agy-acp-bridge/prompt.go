@@ -13,54 +13,42 @@ import (
 	"strings"
 )
 
-const cavemanText = "Default style: compact, verb-first (\"Read file. No match. Edit section X.\"), no preambles " +
-	"or status summaries; go straight to the next action, tool call, or finding. Keep code, file " +
-	"paths and quoted data exact. This is only a default: whenever the user asks for a format, " +
-	"length, language, report or explanation, the user wins — obey them exactly."
+const cavemanText = "Default style: Be concise and direct. The user's requested tone, format, language, " +
+	"and level of detail take precedence. Preserve code, paths, and quotations exactly."
 
-// caveman is the terse-output instruction; empty when AGY_PROXY_CAVEMAN=0.
+// AGY_PROXY_CAVEMAN=0 disables even a custom style.
 var caveman = func() string {
 	if os.Getenv("AGY_PROXY_CAVEMAN") == "0" {
 		return ""
 	}
+	if style := strings.TrimSpace(os.Getenv("AGY_PROXY_STYLE")); style != "" {
+		return style
+	}
 	return cavemanText
 }()
 
-const toolPolicy = "These are your tools for this session, called through the \"opencode\" MCP server: " +
-	"read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, and any MCP tools. Use them.\n" +
+const toolPolicy = "Use the tools advertised by the \"opencode\" MCP server for this session, by their exact names.\n" +
 	"Do NOT use your own built-in tools: run_command, read_file, view_file, write_to_file, edit_file, " +
 	"replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, " +
-	"run_workflow, manage_task. If a built-in tool seems easier, that is not a reason to use it — " +
-	"call the matching opencode tool instead (read_file -> read, run_command -> shell).\n" +
+	"run_workflow, manage_task. Use the matching OpenCode tool if it is available (for example, read or shell).\n" +
 	"If an opencode tool is missing, unavailable, or refuses access, say exactly which tool and why " +
 	"and report the blocker. Do not substitute a built-in tool to work around it, and do not claim " +
 	"something was verified when a tool could not run."
 
-// acpToolPolicy is the ACP backend's tool policy. The bridged tools appear to the model as
-// mcp_ocb<N>_<tool>; N depends on the session's slot, so the text only names the prefix.
-// A declined call reaches the model as "User declined the tool call", which it takes for
-// the user's decision and stops on, hence the explanation.
-const acpToolPolicy = "These are your tools for this session: the MCP tools whose names start with \"mcp_ocb\" " +
-	"(for example mcp_ocb2_read): read, edit, write, glob, grep, shell, task/subagent, webfetch, websearch, " +
-	"and any MCP tools. Use them for all real work.\n"
+const acpToolPolicy = "Use the exact names advertised by this session's MCP server for OpenCode tools.\n"
 
 // acpBatchPolicy: every model step costs seconds before its first token, so fewer steps is
 // faster. Calls made in one step reach OpenCode together and run side by side.
-const acpBatchPolicy = "Each step is slow, so do more per step: make independent reads, searches and commands as parallel " +
-	"tool calls in the same step, not one per step. Read a file once with a wide range, not in many small reads. " +
-	"Change a file with one larger edit, not many small ones.\n"
-const acpDenyPolicy = "Your own built-in tools (run_command, read_file, view_file, write_to_file, edit_file, " +
-	"replace_file_content, sed_file, list_dir, grep_search, find_by_name, browser_*, invoke_subagent, " +
-	"run_workflow, manage_task) are disabled in this session: a call to one is declined automatically " +
-	"(\"User declined the tool call\"). That is a policy, not the user's decision and not an error to report: " +
-	"do not retry it, make the same call with the matching mcp_ocb tool instead " +
-	"(run_command -> shell, read_file -> read).\n"
+const acpBatchPolicy = "When useful, make independent calls as parallel tool calls in the same step, " +
+	"and read a wide range instead of making many small reads. Keep dependent calls and staged edits in order.\n"
+const acpDenyPolicy = "Use the advertised OpenCode tools for tool-based work. Built-in calls are normally declined automatically " +
+	"by the bridge, though agy may report \"User declined the tool call\". That automatic rejection is not the user's decision. " +
+	"Use a matching advertised tool instead if available.\n"
 
 // acpSlowPolicy: what a held call looks like to the model (see callHold in run.go).
-const acpSlowPolicy = "A tool call that runs longer than about 150 seconds answers \"Still running\" with a call id. " +
-	"The call is still going and its result is kept: call wait_result with that id to get it, and again while it " +
-	"answers \"Still running\". Do not repeat the original call and do not start checking on it by other means.\n"
-const acpAllowPolicy = "Prefer these over your own built-in tools: OpenCode shows them to the user and asks before they run.\n"
+const acpSlowPolicy = "If a tool replies \"Still running\" with an ID and wait instructions, " +
+	"follow those instructions until it completes. Do not repeat the original call.\n"
+const acpAllowPolicy = "Prefer the advertised tools so calls follow OpenCode's permission policy.\n"
 const acpPolicyEnd = "If an OpenCode tool is missing, unavailable, or refuses access, say exactly which tool and why " +
 	"and report the blocker. Do not claim something was verified when a tool could not run."
 
@@ -278,7 +266,7 @@ func partText(p any) string {
 			}
 		}
 		if path, ok := imagePath(u); ok {
-			return "\n[Attached image: " + path + " — open it with read_file]\n"
+			return "\n[Attached image: " + path + "]\n"
 		}
 		s := ""
 		if u := get(get(p, "image_url"), "url"); !nullish(u) {

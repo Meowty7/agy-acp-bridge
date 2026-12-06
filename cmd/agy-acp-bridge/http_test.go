@@ -420,7 +420,9 @@ func TestToolsComeFromStreamingRequestsOnly(t *testing.T) {
 		t.Errorf("tools %v, want [a c]", n)
 	}
 	// the tool policy is part of the first prompt when there are tools
-	waitFor(t, "the tool policy in the prompt that reaches the stand-in agy", func() bool { return strings.Contains(log(), "System: These are your tools for this session") })
+	waitFor(t, "the tool policy in the prompt that reaches the stand-in agy", func() bool {
+		return strings.Contains(log(), "System: Use the tools advertised by the ")
+	})
 }
 
 // Hanging up mid-response stops the agy that was producing it.

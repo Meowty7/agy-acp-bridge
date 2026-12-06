@@ -89,6 +89,20 @@ What the plugin does:
   token. If another program uses that port, the plugin starts its own bridge on a free port.
 - **Leaves alone:** your default model and any existing `providers.antigravity` entry.
 
+To customize response style, set `AGY_PROXY_STYLE` before the bridge starts; empty or whitespace-only
+values are ignored. `AGY_PROXY_CAVEMAN=0` disables the style and takes precedence. These settings
+change response presentation only, not tool instructions. A plugin-managed bridge inherits
+OpenCode's environment; configure a reused bridge in the environment of the service that starts it.
+`AGY_PROXY_CAVEMAN=0` works in v0.3.1; `AGY_PROXY_STYLE` requires a build from current source.
+
+For a minimal ACP agent, set `AGY_PROXY_ACP_LEAN=1` in the bridge's environment before it starts
+(OpenCode's environment for a plugin-managed bridge, or the service environment for a reused
+bridge). The bridge starts `agy` with a minimal agent in a temporary directory, disabling
+customizations and native tools while keeping client instructions and MCP tools. Native ACP
+built-ins are denied by default; this mode cannot be combined with
+`AGY_PROXY_ACP_BUILTINS=allow`. This option requires a build from current source and is not
+available in v0.3.1.
+
 To uninstall, run `opencode plugin remove` with the same string you installed, for example
 `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`. Then
 delete:

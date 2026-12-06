@@ -469,11 +469,7 @@ func handleMcp(w http.ResponseWriter, r *http.Request) {
 			if get(t, "name") != "execute" { // execute's description carries the Code Mode tool catalog: keep it whole
 				desc = jsSlice(desc, descMax)
 			}
-			schema := get(t, "parameters")
-			if !truthy(schema) {
-				schema = obj{{"type", "object"}, {"properties", obj{}}}
-			}
-			out[i] = obj{{"name", get(t, "name")}, {"description", desc}, {"inputSchema", schema}}
+			out[i] = obj{{"name", get(t, "name")}, {"description", desc}, {"inputSchema", mcpInputSchema(t)}}
 		}
 		if canWait(tools) {
 			out = append(out, waitToolSpec)
@@ -484,6 +480,13 @@ func handleMcp(w http.ResponseWriter, r *http.Request) {
 	default:
 		sendJSON(w, 200, obj{{"jsonrpc", "2.0"}, {"id", id}, {"error", obj{{"code", -32601}, {"message", "method not found"}}}})
 	}
+}
+
+func mcpInputSchema(tool any) any {
+	if schema := get(tool, "parameters"); truthy(schema) {
+		return schema
+	}
+	return obj{{"type", "object"}, {"properties", obj{}}}
 }
 
 func callTool(w http.ResponseWriter, r *http.Request, run *run, params, rpcID any, reply func(any)) {
@@ -640,6 +643,9 @@ func main() {
 	}
 	if b := acpBuiltins; b != "allow" && b != "deny" {
 		die(fmt.Errorf("AGY_PROXY_ACP_BUILTINS must be allow or deny, not %q", b))
+	}
+	if acpMode && acpLean() && acpBuiltins != "deny" {
+		die(errors.New("AGY_PROXY_ACP_LEAN=1 requires AGY_PROXY_ACP_BUILTINS=deny"))
 	}
 	watchStdin := acpMode && len(os.Args) == 2 && os.Args[1] == "--watch-stdin"
 	if watchStdin {

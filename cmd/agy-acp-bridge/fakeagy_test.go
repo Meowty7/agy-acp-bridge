@@ -145,6 +145,14 @@ func (f *fakeAgyT) permission(sid string, tc obj) bool {
 func fakeAgy() {
 	f := &fakeAgyT{sess: map[string]*fSess{}, perm: map[string]chan any{}}
 	f.logLine(fmt.Sprintf("EV start %d", os.Getpid()))
+	for i, arg := range os.Args[:len(os.Args)-1] {
+		if arg == "--agent" {
+			agent, _ := os.ReadFile(filepath.Join(".agents", "agents", os.Args[i+1]+".md"))
+			if strings.Contains(string(agent), "tools: []") && strings.Contains(string(agent), "name: ocb0") {
+				f.logLine("EV lean agent")
+			}
+		}
+	}
 	rd := bufio.NewReaderSize(os.Stdin, 1<<20)
 	for {
 		line, err := rd.ReadBytes('\n')
@@ -386,6 +394,10 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 				}
 			}
 			tc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", tcID}, {"name", full}, {"status", "pending"}, {"kind", "other"}, {"rawInput", mustParseAny(args)}}
+			if os.Getenv("FAKE_LAZY_TOOLS") == "1" {
+				tc.set("name", "call_mcp_tool")
+				tc.set("rawInput", obj{{"ServerName", s.slot}, {"ToolName", name}, {"Arguments", mustParseAny(args)}})
+			}
 			f.update(s.id, tc)
 			wg.Add(1)
 			go func(i int, name, args string) {
@@ -466,7 +478,11 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 			f.text(s.id, "read:declined")
 		}
 	case "silent":
-		call("execute", "run_command", `{"CommandLine":"ls"}`)
+		if payload == "global" {
+			call("other", "mcp_opencode_read", `{"path":"/etc/hostname"}`)
+		} else {
+			call("execute", "run_command", `{"CommandLine":"ls"}`)
+		}
 	case "slow", "hang":
 		for i := 0; i < 200 && stop != "cancelled"; i++ {
 			if mode == "slow" {
