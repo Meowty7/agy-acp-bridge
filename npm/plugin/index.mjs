@@ -1,0 +1,170 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { Model, Plugin, Provider } from "@opencode/plugin";
+
+const require = createRequire(import.meta.url);
+const { ensureBinary } = require("../bin/agy-acp-bridge.js");
+
+const MODELS = [
+  { id: "gemini-4-neon", name: "Gemini 4 Neon", context: 1000000, effort: ["low", "medium", "high", "xhigh"] },
+  { id: "gemini-4-carbon", name: "Gemini 4 Carbon", context: 1000000, effort: ["low", "medium", "high"] },
+  { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", context: 1000000, effort: ["low", "medium", "high", "xhigh"] },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", context: 200000, effort: ["low", "medium", "high"] },
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", context: 200000, effort: ["low", "medium", "high"] },
+  { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", context: 1000000 },
+  { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", context: 1000000 },
+  { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", context: 1000000 },
+];
+
+function defaultTokenFile() {
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  return process.env.AGY_PROXY_TOKEN_FILE || path.join(base, "agy-proxy", "token");
+}
+
+async function isBridge(baseURL) {
+  try {
+    const res = await fetch(`${baseURL}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      redirect: "error",
+      signal: AbortSignal.timeout(1000),
+    });
+    return res.status === 401 && (await res.json()).error?.message === "missing or wrong bearer token";
+  } catch {
+    return false;
+  }
+}
+
+async function verifyBridge(baseURL, apiKey) {
+  const challenge = crypto.randomBytes(32).toString("hex");
+  const res = await fetch(`${baseURL}/health`, {
+    headers: { "X-Agy-Bridge-Challenge": challenge },
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+  const { proof } = await res.json();
+  const expected = crypto.createHmac("sha256", apiKey).update(`agy-acp-bridge/health/v1:${challenge}`).digest();
+  return res.ok && typeof proof === "string" && /^[0-9a-f]{64}$/.test(proof)
+    && crypto.timingSafeEqual(Buffer.from(proof, "hex"), expected);
+}
+
+async function waitForPort(child) {
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const port = await Promise.race([
+      once(lines, "line").then(([line]) => /^[0-9]+$/.test(line) ? Number(line) : 0),
+      once(lines, "close").then(() => 0),
+      delay(15000, 0, { ref: false }),
+    ]);
+    if (port < 1 || port > 65535) throw new Error("agy-acp-bridge did not report its listening port");
+    return port;
+  } finally {
+    lines.close();
+  }
+}
+
+async function stopBridge(child) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  const exited = once(child, "exit");
+  child.stdin.destroy();
+  const stopped = await Promise.race([exited.then(() => true), delay(7000, false, { ref: false })]);
+  if (!stopped) child.kill("SIGTERM");
+}
+
+function buildModels(providerID) {
+  return MODELS.map((m) => {
+    const base = Model.Info.default(providerID, Model.ID.make(m.id));
+    const capabilities = {
+      ...base.capabilities,
+      tools: true,
+      input: ["text", "image"],
+      output: ["text"],
+    };
+    return {
+      ...base,
+      name: m.name,
+      modelID: m.effort ? `${m.id}-medium` : m.id,
+      capabilities,
+      variants: (m.effort ?? []).map((id) => ({ id, body: { reasoning_effort: id } })),
+      limit: { context: m.context, output: 65536 },
+    };
+  });
+}
+
+export default Plugin.define({
+  id: "agy-acp-bridge",
+  async setup(ctx) {
+    const opts = ctx.options ?? {};
+    const providerKey = typeof opts.providerID === "string" && opts.providerID ? opts.providerID : "antigravity";
+    const providerID = Provider.ID.make(providerKey);
+    const tokenFile = typeof opts.tokenFile === "string" && opts.tokenFile ? opts.tokenFile : defaultTokenFile();
+
+    if (opts.port !== undefined && (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535)) {
+      throw new Error("agy-acp-bridge: port must be an integer between 1 and 65535");
+    }
+    if (opts.override !== true) {
+      const { data } = await ctx.provider.list();
+      if (data.some((provider) => provider.id === providerID)) return;
+    }
+
+    let baseURL = `http://127.0.0.1:${opts.port ?? 8789}`;
+    let apiKey = "";
+    let child = null;
+
+    if (await isBridge(baseURL)) {
+      apiKey = process.env.AGY_PROXY_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "");
+      if (!apiKey || !await verifyBridge(baseURL, apiKey)) {
+        throw new Error(`Cannot verify the ACP bridge at ${baseURL}; check the token and use bridge v0.3.0 or later`);
+      }
+    } else {
+      apiKey = crypto.randomBytes(24).toString("hex");
+      const binary = await ensureBinary();
+      child = spawn(binary, ["--watch-stdin"], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AGY_PROXY_BACKEND: "acp",
+          AGY_PROXY_HOST: "127.0.0.1",
+          AGY_PROXY_PORT: String(opts.port ?? 0),
+          AGY_PROXY_TOKEN: apiKey,
+        },
+      });
+    }
+
+    try {
+      if (child) {
+        await once(child, "spawn");
+        baseURL = `http://127.0.0.1:${await waitForPort(child)}`;
+        if (!await verifyBridge(baseURL, apiKey)) throw new Error(`Cannot verify the managed bridge at ${baseURL}`);
+      }
+      const models = buildModels(providerID);
+      await ctx.provider.transform((editor) => {
+        if (editor.get(providerID) && opts.override !== true) return;
+        if (editor.get(providerID)) editor.remove(providerID);
+        editor.add({
+          info: {
+            ...Provider.Info.empty(providerID),
+            name: "Antigravity",
+            activation: "enabled",
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: { baseURL: `${baseURL}/v1`, apiKey },
+          },
+          models,
+        });
+      });
+    } catch (err) {
+      if (child) await stopBridge(child);
+      throw err;
+    }
+    if (child) return () => stopBridge(child);
+  },
+});

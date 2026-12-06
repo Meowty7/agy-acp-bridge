@@ -44,10 +44,14 @@ function run(base, cache, args) {
   });
 }
 
-test("asset names cover the Linux release builds only", () => {
+test("asset names cover Linux, Windows, and macOS release builds", () => {
   assert.equal(assetName("linux", "x64"), "agy-acp-bridge-linux-amd64");
   assert.equal(assetName("linux", "arm64"), "agy-acp-bridge-linux-arm64");
-  assert.throws(() => assetName("darwin", "arm64"), /Linux only/);
+  assert.equal(assetName("win32", "x64"), "agy-acp-bridge-windows-amd64.exe");
+  assert.equal(assetName("win32", "arm64"), "agy-acp-bridge-windows-arm64.exe");
+  assert.equal(assetName("darwin", "arm64"), "agy-acp-bridge-darwin-arm64");
+  assert.equal(assetName("darwin", "x64"), "agy-acp-bridge-darwin-amd64");
+  assert.throws(() => assetName("freebsd", "x64"), /not supported/);
   assert.throws(() => assetName("linux", "ia32"), /not supported/);
 });
 

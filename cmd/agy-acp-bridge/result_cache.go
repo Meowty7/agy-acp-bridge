@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -108,16 +107,16 @@ func foldResultBody(body obj, owner string) obj {
 
 func privateResultDir() bool {
 	info, err := os.Lstat(resultDir)
-	return err == nil && info.IsDir() && info.Mode().Perm()&0077 == 0
+	return err == nil && info.IsDir() && isPrivatePath(resultDir, info.Mode())
 }
 
 func ownResultPath(p, owner string) bool {
 	name := filepath.Base(p)
-	if owner == "" || filepath.Dir(p) != resultDir || !strings.HasPrefix(name, sha(owner)+"-") || !resultName.MatchString(name) || !privateResultDir() {
+	if owner == "" || !isResultDir(filepath.Dir(p)) || !strings.HasPrefix(name, sha(owner)+"-") || !resultName.MatchString(name) || !privateResultDir() {
 		return false
 	}
 	info, err := os.Lstat(p)
-	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0077 == 0
+	return err == nil && info.Mode().IsRegular() && isPrivatePath(p, info.Mode())
 }
 
 // Handle even denied/missing cache files locally rather than reissuing a
@@ -130,14 +129,26 @@ func resultReadPath(args any) string {
 	return filepath.Clean(p)
 }
 
-func isResultRead(args any) bool { return filepath.Dir(resultReadPath(args)) == resultDir }
+func isResultDir(dir string) bool {
+	if rel, err := filepath.Rel(resultDir, dir); err == nil && rel == "." {
+		return true
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	cache, err := os.Stat(resultDir)
+	return err == nil && os.SameFile(info, cache)
+}
+
+func isResultRead(args any) bool { return isResultDir(filepath.Dir(resultReadPath(args))) }
 
 func cachedResultRead(args any, owner string) string {
 	p := resultReadPath(args)
 	if !ownResultPath(p, owner) {
 		return "No saved tool result for this session at that path."
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openReadOnlyNoFollow(filepath.Join(resultDir, filepath.Base(p)))
 	if err != nil {
 		return "Saved tool result unavailable."
 	}

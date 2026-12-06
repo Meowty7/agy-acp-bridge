@@ -1,15 +1,21 @@
 {
   "name": "@meowty7/agy-acp-bridge",
-  "version": "0.2.0",
-  "description": "OpenAI-compatible bridge for the official Antigravity ACP CLI, with client-side MCP tools (Linux)",
+  "version": "0.3.0",
+  "description": "OpenAI-compatible bridge for the official Antigravity ACP CLI, with client-side MCP tools",
   "bin": {
     "agy-acp-bridge": "bin/agy-acp-bridge.js"
   },
+  "exports": {
+    ".": "./plugin/index.mjs"
+  },
   "files": [
-    "bin"
+    "bin",
+    "plugin"
   ],
   "os": [
-    "linux"
+    "linux",
+    "win32",
+    "darwin"
   ],
   "cpu": [
     "x64",

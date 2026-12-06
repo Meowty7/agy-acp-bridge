@@ -15,10 +15,12 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -206,7 +208,16 @@ func guarded(h http.HandlerFunc) http.HandlerFunc {
 func route(w http.ResponseWriter, r *http.Request) {
 	path := pathname(r.RequestURI)
 	if r.Method == "GET" && path == "/health" {
-		sendJSON(w, 200, obj{{"ok", true}})
+		health := obj{{"ok", true}}
+		if challenge := r.Header.Get("X-Agy-Bridge-Challenge"); len(challenge) == 64 && acpMode && r.Header.Get("Origin") == "" {
+			if _, err := hex.DecodeString(challenge); err == nil {
+				mac := hmac.New(sha256.New, []byte(proxyToken))
+				io.WriteString(mac, "agy-acp-bridge/health/v1:"+challenge)
+				health = health.set("proof", hex.EncodeToString(mac.Sum(nil)))
+				w.Header().Set("Cache-Control", "no-store")
+			}
+		}
+		sendJSON(w, 200, health)
 		return
 	}
 	if r.Method == "GET" && path == "/v1/models" {
@@ -656,7 +667,14 @@ func main() {
 		logf("backend acp, cwd %s, built-ins %s", acpCwd, acpBuiltins)
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-		go func() { // nothing may outlive the proxy: not agy acp, not the relays
+		if len(os.Args) == 2 && os.Args[1] == "--watch-stdin" {
+			fmt.Fprintln(os.Stdout, port)
+			go func() {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				sig <- syscall.SIGTERM
+			}()
+		}
+		go func() { // stop agy and its relays before leaving
 			<-sig
 			acpShutdown()
 			os.Exit(0)

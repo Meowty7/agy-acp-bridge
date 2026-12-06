@@ -28,5 +28,24 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test -race ./...
+      - name: cross-compile windows and macos
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
+          GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
+          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
       - name: npm launcher
         run: node --test npm/test/launcher.test.js
+
+  macos-acp:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: ACP relay and spill cache
+        run: go test -race ./... -run 'TestACPToolRoundTripThroughTheRelay|TestACPResultCapThroughRelay|TestOpenCodeConfig'

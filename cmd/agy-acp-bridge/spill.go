@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -37,8 +38,16 @@ func fileURLToPath(raw string) (string, error) {
 	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
 		return "", errors.New("file URL host must be localhost or empty")
 	}
-	if strings.Contains(strings.ToLower(u.EscapedPath()), "%2f") {
+	escaped := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escaped, "%2f") {
 		return "", errors.New("file URL must not include encoded / characters")
+	}
+	if runtime.GOOS == "windows" {
+		p := filepath.FromSlash(strings.TrimPrefix(u.Path, "/"))
+		if strings.Contains(escaped, "%5c") || !filepath.IsAbs(p) {
+			return "", errors.New("file URL must include an absolute drive path")
+		}
+		return p, nil
 	}
 	return u.Path, nil
 }
@@ -64,11 +73,8 @@ func spillRead(args any) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if real != brain && !strings.HasPrefix(real, brain+"/") {
-		return "", false
-	}
 	rel, err := filepath.Rel(brain, real)
-	if err != nil || !spillPath.MatchString(filepath.ToSlash(rel)) {
+	if err != nil || !filepath.IsLocal(rel) || !spillPath.MatchString(filepath.ToSlash(rel)) {
 		return "", false
 	}
 	data, err := os.ReadFile(real)

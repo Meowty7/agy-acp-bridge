@@ -33,7 +33,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -71,6 +70,7 @@ type rpcRes struct {
 type acpChild struct {
 	cmd    *exec.Cmd
 	pid    int
+	kill   func()
 	in     io.WriteCloser
 	wmu    sync.Mutex
 	nextID int
@@ -121,16 +121,15 @@ func acpSpawn() (*acpChild, error) {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
-	// own process group, so stopping it takes its MCP servers along; Pdeathsig covers the
-	// proxy being killed outright
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	setChildProcAttr(cmd)
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
 	errp, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
+	kill, err := startChild(cmd)
+	if err != nil {
 		return nil, errors.New(spawnErr(err))
 	}
-	c := &acpChild{cmd: cmd, pid: cmd.Process.Pid, in: in, pend: map[int]chan rpcRes{}, exited: make(chan struct{})}
+	c := &acpChild{cmd: cmd, pid: cmd.Process.Pid, kill: kill, in: in, pend: map[int]chan rpcRes{}, exited: make(chan struct{})}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -168,7 +167,7 @@ func acpSpawn() (*acpChild, error) {
 	go func() {
 		wg.Wait()
 		cmd.Wait()
-		syscall.Kill(-c.pid, syscall.SIGKILL) // whatever of its group is left
+		c.kill() // whatever of its group is left
 		mu.Lock()
 		c.dead = true
 		why := fmt.Sprintf("agy acp exited: %s", jsSlice(jsTrim(utf8Lossy(c.stderr)), 300))
@@ -180,7 +179,7 @@ func acpSpawn() (*acpChild, error) {
 		close(c.exited)
 		logf("agy acp %d exited", c.pid)
 	}()
-	_, err := c.callT("initialize", obj{{"protocolVersion", 1},
+	_, err = c.callT("initialize", obj{{"protocolVersion", 1},
 		{"clientCapabilities", obj{{"fs", obj{{"readTextFile", false}, {"writeTextFile", false}}}, {"terminal", false}}}}, time.Minute)
 	if err != nil {
 		c.stop()
@@ -193,17 +192,17 @@ func acpSpawn() (*acpChild, error) {
 // stop ends the process and everything in its group, and waits for it.
 func (c *acpChild) stop() {
 	c.in.Close()
-	syscall.Kill(-c.pid, syscall.SIGTERM)
+	termChildGroup(c.pid)
 	select {
 	case <-c.exited:
 	case <-time.After(3 * time.Second):
-		syscall.Kill(-c.pid, syscall.SIGKILL)
+		c.kill()
 		select {
 		case <-c.exited:
 		case <-time.After(3 * time.Second):
 		}
 	}
-	syscall.Kill(-c.pid, syscall.SIGKILL)
+	c.kill()
 }
 
 // noteSlot remembers, the first time this process hands out a server name, whether agy's

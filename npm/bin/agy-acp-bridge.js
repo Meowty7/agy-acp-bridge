@@ -16,17 +16,20 @@ const { version } = require("../package.json");
 const REPO = "Meowty7/agy-acp-bridge";
 
 function assetName(platform, arch) {
-  if (platform !== "linux") {
-    throw new Error(`agy-acp-bridge supports Linux only (this is ${platform})`);
-  }
   const goArch = { x64: "amd64", arm64: "arm64" }[arch];
   if (!goArch) throw new Error(`architecture ${arch} is not supported (x64 and arm64 are)`);
-  return `agy-acp-bridge-linux-${goArch}`;
+  if (platform === "linux") return `agy-acp-bridge-linux-${goArch}`;
+  if (platform === "win32") return `agy-acp-bridge-windows-${goArch}.exe`;
+  if (platform === "darwin") return `agy-acp-bridge-darwin-${goArch}`;
+  throw new Error(`platform ${platform} is not supported (linux, win32 and darwin are)`);
 }
 
 function cacheDir() {
   if (process.env.AGY_ACP_BRIDGE_CACHE) return process.env.AGY_ACP_BRIDGE_CACHE;
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  const base =
+    process.env.XDG_CACHE_HOME ||
+    (process.platform === "win32" && process.env.LOCALAPPDATA) ||
+    path.join(os.homedir(), ".cache");
   return path.join(base, "agy-acp-bridge", version);
 }
 
@@ -52,16 +55,25 @@ async function ensureBinary() {
   if (want !== got) throw new Error(`checksum mismatch for ${asset}: expected ${want}, got ${got}`);
 
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${asset}.${process.pid}.tmp`);
-  fs.writeFileSync(tmp, binary, { mode: 0o755 });
-  fs.renameSync(tmp, target);
+  const tmp = path.join(dir, `.${asset}.${crypto.randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(tmp, binary, { mode: 0o755, flag: "wx" });
+    try {
+      fs.renameSync(tmp, target);
+    } catch (err) {
+      if (process.platform !== "win32" || !fs.existsSync(target)) throw err;
+    }
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
   return target;
 }
 
 async function main() {
   const binary = await ensureBinary();
   const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  const sigs = process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const sig of sigs) {
     process.on(sig, () => child.kill(sig));
   }
   child.on("error", (err) => {
