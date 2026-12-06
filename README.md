@@ -78,6 +78,7 @@ curl http://127.0.0.1:8789/v1/chat/completions \
 
 **Option 1: OpenCode V2 plugin**
 
+OpenCode uses Git to install this plugin from GitHub. Make sure `git` is on your `PATH`.
 Add the package to `plugins` in your project's `opencode.json` (or `~/.config/opencode/opencode.json`):
 
 ```jsonc
