@@ -1,14 +1,51 @@
 # Benchmarks
 
-Measured in December 2026 with agy 1.5.24, model `gemini-4-neon-medium`, OpenCode 2.4.x, on one
-Linux workstation.
+## Clean-profile baseline
 
-## Method
+Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using
+`gemini-4-neon-medium`. The OpenCode side ran standalone with a fresh home and
+XDG directories for each run. Only the bridge provider was configured. We used
+the same prompts and the same repository snapshot in both arms, with project
+skills, MCP configuration, plugins, and extra instruction files removed.
+
+A local request capture verified that OpenCode supplied two built-in skills,
+zero external MCP servers, and 12 built-in tool schemas. The bridge reused a
+running `agy acp` process; the CLI started a new process for each run. Wall time
+includes client startup, model calls, and tool execution. Each row is the median
+of three runs, alternating arms within each task.
+
+| Task | Setup | Wall time | Model calls | Input, uncached | Cache reads | Output | Total tokens | Checks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Exploration | OpenCode + bridge | 57.4 s | 6 | 41.0k | 134.8k | 4.0k | 180.1k | 7/7 ×3 |
+| Exploration | `agy` CLI | 72.8 s | 10 | 42.1k | 192.9k | 4.9k | 239.9k | 7/7 ×3 |
+| Short edit | OpenCode + bridge | 22.8 s | 4 | 23.4k | 43.6k | 1.3k | 68.3k | 4/4 ×3 |
+| Short edit | `agy` CLI | 20.8 s | 4 | 10.2k | 32.5k | 1.1k | 43.9k | 4/4 ×3 |
+
+The exploration medians favored the bridge by 21% in time and 25% in tokens,
+mostly from fewer reads of cached tokens. The time ranges overlap (47.2–61.3 s
+versus 57.8–75.8 s). The CLI used 36% fewer tokens on the short edit; its times
+also overlap with the bridge (18.2–20.8 s versus 20.4–22.9 s).
+
+### How tokens were counted
+
+For the bridge we used agy's completed-turn usage log; for the CLI we used its
+JSON usage fields. Total tokens are the median of each run's uncached input,
+cache reads, and output added together. The median total can differ from the
+sum of the component medians. The bridge's HTTP `usage` reports current context
+occupancy and estimates the cached share. It is not used for these totals.
+Neither context size nor recorded tokens measures account quota.
+
+## Historical method
+
+These earlier measurements used agy 1.5.24, `gemini-4-neon-medium`, and OpenCode
+2.4.x on the same Linux workstation. OpenCode inherited a personalized profile.
 
 Two setups ran the same tasks with the same model and the same prompt, word for word:
 
-- **A, bridge**: `opencode run` with the bridge in ACP mode on port 8789.
-- **B, CLI**: `agy -p <prompt> --output-format json --dangerously-skip-permissions`.
+- **A, bridge**: `opencode run` with the bridge in ACP mode on port 8789. Before prompt
+  trimming, the prompt included 62 skill descriptions and instructions for eight MCP servers.
+- **B, CLI**: `agy -p <prompt> --output-format json --dangerously-skip-permissions`,
+  with Antigravity's own tools and instructions.
 
 Every run used a fresh `git worktree` of the same repository (a private Astro website, about 700
 files), in alternating order (A B B A A B …). Answers were checked against known results.
@@ -62,7 +99,7 @@ A smoke test asked the model to read three files in one step. It did, in one mod
 apart), so the three reads reached the client one by one. The saving comes from fewer model calls,
 not from parallel tool execution.
 
-## Which to use
+## What the historical results suggest
 
 | Situation | Choice | Basis |
 | --- | --- | --- |
@@ -71,7 +108,9 @@ not from parallel tool execution.
 
 ## Limits
 
-One model, one repository, two tasks, three runs per cell. T1 was not repeated after prompt
-trimming. One idle snapshot after about a day of use showed roughly 9 MB RSS for the bridge,
-149 MB for the shared `agy acp` process and 14 relay processes. No comparative memory benchmark
-was run.
+One model, one repository, two tasks, three runs per cell. The personalized
+exploration was not repeated after prompt trimming. We did not measure time to
+first token, CPU, or comparable memory peaks. One idle snapshot from the
+personalized setup showed roughly 9 MiB RSS for the bridge, 149 MiB for the
+shared `agy acp` process, and 14 relay processes. That snapshot is not a total
+for the process tree or a clean-profile result.

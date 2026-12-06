@@ -2,9 +2,9 @@
 
 An OpenAI-compatible Go bridge for the official Antigravity ACP CLI, with client-side MCP tools.
 
-A client that speaks Chat Completions (for example OpenCode) drives `agy acp`. The CLI keeps
-model access and sign-in. The client sends its tool schemas, runs the tools the model asks for
-under its own permission rules, and sends the results back.
+With ACP and streaming, OpenCode or another Chat Completions client receives `tool_calls`,
+applies its own permissions, runs the approved tools, and returns the results.
+`agy` handles model access and sign-in. The bridge's bearer token protects only the local HTTP API.
 
 ```text
 Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio ──► agy acp ──► model
@@ -18,9 +18,6 @@ Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio �
 - Large tool results are folded to stay under agy's inline limit; the full text stays readable.
 - OpenCode's skill and MCP catalogs are shortened before they reach agy. In the short-edit benchmark this saved about 12k uncached input tokens per task.
 - Streams send SSE keep-alives during long turns.
-
-Measured against the plain `agy` CLI on the same model and tasks: about 31% faster on a multi-file
-exploration task, and about 1.7× the tokens on a short edit. See [docs/benchmarks.md](docs/benchmarks.md).
 
 **Linux only** (x86-64 and arm64). It relies on Linux process attributes and on `ss`.
 
@@ -140,6 +137,14 @@ WantedBy=default.target
 
 Make sure the service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names
 share agy's on-disk namespace.
+
+## Performance
+
+In a clean OpenCode profile, the bridge completed one multi-file exploration task in
+57.4 s versus 72.8 s with `agy` CLI. For a short edit, the CLI used fewer tokens
+(43.9k versus 68.3k), with similar times. Both setups passed every check in three
+runs per task. See [benchmarks](docs/benchmarks.md#clean-profile-baseline) for token
+breakdowns, method, and limits.
 
 ## Documentation
 
