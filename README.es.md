@@ -55,8 +55,8 @@ reciente y `::path:opencode` indica la carpeta del repositorio que contiene el p
 instala el plugin por su cuenta, uses el gestor de paquetes que uses. No necesitas Node.js ni la
 instalación independiente de más abajo.
 
-El rango `^0.3.1` se actualiza solo a versiones 0.3.x más recientes. Para revisar cada versión
-antes de ejecutarla, fija una etiqueta: `github:Meowty7/agy-acp-bridge#v0.3.1::path:opencode`.
+OpenCode busca nuevas versiones 0.3.x al arrancar y las instala. Para quedarte en una versión
+concreta, fija una etiqueta: `github:Meowty7/agy-acp-bridge#v0.3.1::path:opencode`.
 
 Para activarlo solo en un proyecto, añade la misma cadena al `opencode.json` de ese proyecto:
 
@@ -87,8 +87,6 @@ Qué hace el plugin:
 - **Reutiliza:** un puente v0.3.0 o posterior que ya esté en `127.0.0.1:8789` con tu token local.
   Si otro programa ocupa ese puerto, el plugin arranca su propio puente en un puerto libre.
 - **No toca:** tu modelo predeterminado ni una entrada `providers.antigravity` existente.
-
-Consulta [Actualizaciones](#actualizaciones) para ver cómo llegan las nuevas versiones.
 
 Para desinstalarlo, ejecuta `opencode plugin remove` con la misma cadena que instalaste, por
 ejemplo `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`.
@@ -245,27 +243,6 @@ WantedBy=default.target
 ```
 
 `ExecStart` supone una instalación con `go install`; ajusta la ruta si instalaste de otra forma. Asegúrate de que el `PATH` del servicio incluya `agy`. Ejecuta un solo puente ACP por perfil de `agy`.
-
-## Actualizaciones
-
-Las notas de cada versión están en la [página de releases](https://github.com/Meowty7/agy-acp-bridge/releases).
-
-- **Plugin de OpenCode con `#semver:^0.3.1`**: OpenCode busca una etiqueta 0.3.x más reciente
-  al arrancar y cada 24 horas, la instala y recarga el plugin. El plugin nuevo descarga y
-  verifica el binario del puente de la misma versión. Para una versión menor posterior, como
-  0.4.x, cambia el rango tú mismo; sigue las releases del repositorio para enterarte. Ten en
-  cuenta que así se ejecuta código nuevo sin que lo revises antes.
-- **Plugin de OpenCode fijado a una etiqueta**, como `#v0.3.1`: OpenCode conserva esa versión y
-  `opencode plugin check` no avisa de etiquetas más recientes. Cambia la etiqueta para actualizar. Fija una etiqueta si quieres revisar cada release antes de
-  ejecutarla.
-- **Instalado con `#v0.3.0::path:npm`**: esa versión sigue funcionando. Desde v0.3.1 la
-  carpeta del plugin es `opencode`, así que ejecuta `opencode plugin remove "github:Meowty7/agy-acp-bridge#v0.3.0::path:npm"`
-  y después el comando de [Inicio rápido con OpenCode](#inicio-rápido-con-opencode).
-- **Servicio del puente en el puerto 8789**: el plugin solo reutiliza puentes v0.3.0 o
-  posteriores. Si hay uno anterior en ese puerto, el plugin no carga y muestra
-  `Cannot verify the ACP bridge`. Actualiza o detén ese servicio.
-- **npm, pnpm o Bun**: instala la URL del tarball de la nueva release.
-- **Go**: vuelve a ejecutar `go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest`.
 
 ## Documentación
 
