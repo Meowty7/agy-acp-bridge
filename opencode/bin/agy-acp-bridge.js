@@ -25,12 +25,14 @@ function assetName(platform, arch) {
 }
 
 function cacheDir() {
-  if (process.env.AGY_ACP_BRIDGE_CACHE) return process.env.AGY_ACP_BRIDGE_CACHE;
+  // A custom cache is a root too: one subdirectory per version, so an upgrade never
+  // runs the binary an older version left behind.
+  if (process.env.AGY_ACP_BRIDGE_CACHE) return path.resolve(process.env.AGY_ACP_BRIDGE_CACHE, version);
   const base =
     process.env.XDG_CACHE_HOME ||
     (process.platform === "win32" && process.env.LOCALAPPDATA) ||
     path.join(os.homedir(), ".cache");
-  return path.join(base, "agy-acp-bridge", version);
+  return path.resolve(base, "agy-acp-bridge", version);
 }
 
 async function fetchBuffer(url) {
@@ -43,7 +45,7 @@ async function ensureBinary() {
   if (process.env.AGY_ACP_BRIDGE_BIN) return process.env.AGY_ACP_BRIDGE_BIN;
   const asset = assetName(process.platform, process.arch);
   const dir = cacheDir();
-  const target = path.join(dir, asset);
+  const target = path.resolve(dir, asset); // absolute, so spawn never searches PATH
   if (fs.existsSync(target)) return target;
 
   const base = process.env.AGY_ACP_BRIDGE_DOWNLOAD_BASE || `https://github.com/${REPO}/releases/download/v${version}`;
@@ -73,16 +75,18 @@ async function main() {
   const binary = await ensureBinary();
   const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
   const sigs = process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-  for (const sig of sigs) {
-    process.on(sig, () => child.kill(sig));
-  }
+  const forward = (sig) => child.kill(sig);
+  for (const sig of sigs) process.on(sig, forward);
   child.on("error", (err) => {
     console.error(`agy-acp-bridge: ${err.message}`);
     process.exit(1);
   });
   child.on("exit", (code, signal) => {
-    if (signal) process.kill(process.pid, signal);
-    else process.exit(code ?? 1);
+    if (signal) {
+      // Without the forwarders the signal takes its default action and ends this process.
+      for (const sig of sigs) process.removeListener(sig, forward);
+      process.kill(process.pid, signal);
+    } else process.exit(code ?? 1);
   });
 }
 

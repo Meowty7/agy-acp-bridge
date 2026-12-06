@@ -44,7 +44,7 @@ func TestSpillRead(t *testing.T) {
 
 	for _, c := range exp.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			got, ok := spillRead(mustParse(t, fill(c.Args)))
+			got, ok := spillRead(mustParse(t, fill(c.Args)), "")
 			switch {
 			case c.Want == nil && ok:
 				t.Errorf("answered locally with %q; the call must be bridged", got)
@@ -78,7 +78,7 @@ func TestSpillReadWithSymlinkedBrainDir(t *testing.T) {
 	defer func() { brainDir = saved }()
 	brainDir = link
 	for _, p := range []string{file, filepath.Join(link, "c", ".system_generated", "steps", "1", "output.txt")} {
-		if got, ok := spillRead(mustParse(t, `{"path":"`+p+`"}`)); !ok || got != "1: one\n[lines 1-1 of 1]" {
+		if got, ok := spillRead(mustParse(t, `{"path":"`+p+`"}`), ""); !ok || got != "1: one\n[lines 1-1 of 1]" {
 			t.Errorf("%s: %q %v", p, got, ok)
 		}
 	}
@@ -95,7 +95,47 @@ func TestExistingBrainReadUsesACPResultCap(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Repeat("word\n", 400)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if page, ok := spillRead(obj{{"path", p}}); !ok || len(page) > resultCap || !strings.Contains(page, "continue at offset") {
+	if page, ok := spillRead(obj{{"path", p}}, ""); !ok || len(page) > resultCap || !strings.Contains(page, "continue at offset") {
 		t.Fatal(page)
+	}
+}
+
+// A path is matched against the brain dir before anything on disk is touched, so a
+// tool-supplied path elsewhere (a UNC share on Windows) is never resolved. A link
+// outside the brain dir is therefore not served locally, even if it points inside.
+func TestSpillReadChecksPathBeforeResolvingIt(t *testing.T) {
+	saved := brainDir
+	defer func() { brainDir = saved }()
+	brainDir = t.TempDir()
+	file := filepath.Join(brainDir, "s", ".system_generated", "steps", "1", "output.txt")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("one\n"), 0o600)
+	link := filepath.Join(t.TempDir(), "elsewhere.txt")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := spillRead(obj{{"path", link}}, "s"); ok {
+		t.Fatalf("link outside the brain dir answered locally: %q", got)
+	}
+	if got, ok := spillRead(obj{{"path", file}}, "s"); !ok || !strings.HasPrefix(got, "1: one") {
+		t.Fatalf("own spill: %q %v", got, ok)
+	}
+}
+
+// A saved output belongs to the ACP session it was written for. Another session gets
+// a local refusal rather than the file, and the read is not passed on to the client.
+func TestSpillReadIsScopedToItsSession(t *testing.T) {
+	saved := brainDir
+	defer func() { brainDir = saved }()
+	brainDir = t.TempDir()
+	file := filepath.Join(brainDir, "owner", ".system_generated", "steps", "1", "output.txt")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("secret\n"), 0o600)
+	got, ok := spillRead(obj{{"path", file}}, "other")
+	if !ok || strings.Contains(got, "secret") {
+		t.Fatalf("cross-session read: %q %v", got, ok)
+	}
+	if got, ok := spillRead(obj{{"path", file}}, "owner"); !ok || !strings.Contains(got, "secret") {
+		t.Fatalf("owner read: %q %v", got, ok)
 	}
 }

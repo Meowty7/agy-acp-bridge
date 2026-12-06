@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -22,9 +24,13 @@ jobs:
         with:
           node-version: 22
       - name: test
-        run: go test -race ./... && node --test npm/test/launcher.test.js
+        run: go test -race ./... && node --test opencode/test/launcher.test.js
       - name: build assets
         run: scripts/release-assets.sh "${GITHUB_REF_NAME#v}" dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
       - name: Draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

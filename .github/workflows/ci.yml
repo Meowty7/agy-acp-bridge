@@ -35,7 +35,7 @@ jobs:
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
       - name: npm launcher
-        run: node --test npm/test/launcher.test.js
+        run: node --test opencode/test/launcher.test.js
 
   macos-acp:
     runs-on: macos-latest

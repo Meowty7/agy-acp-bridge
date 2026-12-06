@@ -893,9 +893,9 @@
     "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
    },
    {
-    "name": "through_symlinked_parent",
+    "name": "through_symlinked_parent_outside_brain_is_bridged",
     "args": "{\"path\":\"{TMP}/linkbrain/c1/.system_generated/steps/1/output.txt\"}",
-    "want": "1: alpha\n2: beta\n3: gamma\n[lines 1-3 of 3]"
+    "want": null
    },
    {
     "name": "dotdot_inside",

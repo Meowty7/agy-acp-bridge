@@ -94,3 +94,37 @@ test("refuses a binary whose checksum does not match and caches nothing", async 
     fs.rmSync(cache, { recursive: true, force: true });
   }
 });
+
+test("a bridge killed by a signal makes the launcher die by the same signal", { skip: process.platform === "win32" }, async () => {
+  const killer = "#!/bin/sh\nkill -TERM $$\n";
+  const asset = assetName(process.platform, process.arch);
+  const sum = crypto.createHash("sha256").update(killer).digest("hex");
+  const { server, base } = await serve({ [`/${asset}`]: killer, "/SHA256SUMS": `${sum}  ${asset}\n` });
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "agy-launcher-"));
+  try {
+    const child = spawn(process.execPath, [launcher], {
+      env: { ...process.env, AGY_ACP_BRIDGE_DOWNLOAD_BASE: base, AGY_ACP_BRIDGE_CACHE: cache, AGY_ACP_BRIDGE_BIN: "" },
+    });
+    const [code, signal] = await new Promise((resolve) => child.on("exit", (c, s) => resolve([c, s])));
+    assert.equal(signal, "SIGTERM", `exited with code ${code} instead`);
+  } finally {
+    server.close();
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});
+
+test("a custom cache directory keeps one subdirectory per version", async () => {
+  const asset = assetName(process.platform, process.arch);
+  const sum = crypto.createHash("sha256").update(fakeBinary).digest("hex");
+  const { server, base } = await serve({ [`/${asset}`]: fakeBinary, "/SHA256SUMS": `${sum}  ${asset}\n` });
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "agy-launcher-"));
+  try {
+    const result = await run(base, cache, ["x"]);
+    assert.equal(result.status, 7, result.stderr);
+    const { version } = require("../package.json");
+    assert.ok(fs.existsSync(path.join(cache, version, asset)), "binary must sit under <cache>/<version>/");
+  } finally {
+    server.close();
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});

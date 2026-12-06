@@ -56,7 +56,18 @@ async function verifyBridge(baseURL, apiKey) {
     && crypto.timingSafeEqual(Buffer.from(proof, "hex"), expected);
 }
 
-async function waitForPort(child) {
+// The bridge logs to stderr for as long as it runs. Keep draining it, holding only the
+// last few lines so a failed start can explain itself.
+function stderrTail(child, max = 2000) {
+  let tail = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    tail = (tail + chunk).slice(-max);
+  });
+  return () => tail.trim();
+}
+
+async function waitForPort(child, tail) {
   const lines = createInterface({ input: child.stdout });
   try {
     const port = await Promise.race([
@@ -64,7 +75,16 @@ async function waitForPort(child) {
       once(lines, "close").then(() => 0),
       delay(15000, 0, { ref: false }),
     ]);
-    if (port < 1 || port > 65535) throw new Error("agy-acp-bridge did not report its listening port");
+    if (port < 1 || port > 65535) {
+      await Promise.race([once(child, "exit"), delay(1000, undefined, { ref: false })]);
+      const status = child.exitCode ?? child.signalCode;
+      const why = tail();
+      throw new Error(
+        `agy-acp-bridge did not report its listening port` +
+          (status !== null ? ` (exited with ${status})` : "") +
+          (why ? `: ${why}` : ""),
+      );
+    }
     return port;
   } finally {
     lines.close();
@@ -75,8 +95,12 @@ async function stopBridge(child) {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
   const exited = once(child, "exit");
   child.stdin.destroy();
-  const stopped = await Promise.race([exited.then(() => true), delay(7000, false, { ref: false })]);
-  if (!stopped) child.kill("SIGTERM");
+  const within = (ms) => Promise.race([exited.then(() => true), delay(ms, false, { ref: false })]);
+  if (await within(7000)) return;
+  child.kill("SIGTERM");
+  if (await within(3000)) return;
+  child.kill("SIGKILL");
+  await within(3000);
 }
 
 function buildModels(providerID) {
@@ -128,7 +152,7 @@ export default Plugin.define({
       apiKey = crypto.randomBytes(24).toString("hex");
       const binary = await ensureBinary();
       child = spawn(binary, ["--watch-stdin"], {
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         env: {
           ...process.env,
@@ -142,8 +166,9 @@ export default Plugin.define({
 
     try {
       if (child) {
+        const tail = stderrTail(child);
         await once(child, "spawn");
-        baseURL = `http://127.0.0.1:${await waitForPort(child)}`;
+        baseURL = `http://127.0.0.1:${await waitForPort(child, tail)}`;
         if (!await verifyBridge(baseURL, apiKey)) throw new Error(`Cannot verify the managed bridge at ${baseURL}`);
       }
       const models = buildModels(providerID);

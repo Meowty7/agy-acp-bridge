@@ -129,16 +129,11 @@ func resultReadPath(args any) string {
 	return filepath.Clean(p)
 }
 
+// isResultDir matches by path only (case-insensitively on Windows, through filepath.Rel).
+// It must not stat the tool-supplied directory, which on Windows could be a UNC share.
 func isResultDir(dir string) bool {
-	if rel, err := filepath.Rel(resultDir, dir); err == nil && rel == "." {
-		return true
-	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	cache, err := os.Stat(resultDir)
-	return err == nil && os.SameFile(info, cache)
+	rel, err := filepath.Rel(resultDir, dir)
+	return err == nil && rel == "."
 }
 
 func isResultRead(args any) bool { return isResultDir(filepath.Dir(resultReadPath(args))) }

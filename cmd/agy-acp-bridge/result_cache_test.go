@@ -157,3 +157,20 @@ func TestResultCapBoundariesAndExpiry(t *testing.T) {
 		t.Fatal("cache failure lost original")
 	}
 }
+
+// Deciding whether a read targets the result cache must not stat the tool-supplied
+// directory: on Windows that could reach out to a UNC share. A link to the cache
+// directory is therefore not recognized as the cache.
+func TestResultDirIsMatchedByPathOnly(t *testing.T) {
+	isolatedResults(t)
+	if err := os.MkdirAll(resultDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "cache-link")
+	if err := os.Symlink(resultDir, link); err != nil {
+		t.Fatal(err)
+	}
+	if !isResultDir(resultDir) || isResultDir(link) {
+		t.Fatalf("by path: %v, via link: %v", isResultDir(resultDir), isResultDir(link))
+	}
+}

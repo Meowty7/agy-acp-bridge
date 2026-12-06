@@ -52,8 +52,16 @@ func fileURLToPath(raw string) (string, error) {
 	return u.Path, nil
 }
 
+// within reports whether p lies under dir by its path alone, without touching the disk.
+// On Windows filepath.Rel compares case-insensitively.
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 // spillRead answers a read of a saved-output file, or reports false so the call is bridged.
-func spillRead(args any) (string, bool) {
+// With an owner (the ACP session), another session's saved output is refused locally.
+func spillRead(args any, owner string) (string, bool) {
 	raw, ok := get(args, "path").(string)
 	if !ok || raw == "" {
 		return "", false
@@ -65,17 +73,25 @@ func spillRead(args any) (string, bool) {
 			return "", false
 		}
 	}
-	real, err := realpath(p)
+	brain, err := realpath(brainDir)
 	if err != nil {
 		return "", false
 	}
-	brain, err := realpath(brainDir)
+	// Decide by the path first: resolving an arbitrary tool-supplied path could reach a
+	// network share on Windows before it is rejected.
+	if p, err = filepath.Abs(p); err != nil || !(within(brainDir, p) || within(brain, p)) {
+		return "", false
+	}
+	real, err := realpath(p)
 	if err != nil {
 		return "", false
 	}
 	rel, err := filepath.Rel(brain, real)
 	if err != nil || !filepath.IsLocal(rel) || !spillPath.MatchString(filepath.ToSlash(rel)) {
 		return "", false
+	}
+	if owner != "" && spillPath.FindStringSubmatch(filepath.ToSlash(rel))[1] != owner {
+		return "No saved output for this session at that path.", true
 	}
 	data, err := os.ReadFile(real)
 	if err != nil {

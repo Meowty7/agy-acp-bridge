@@ -1,5 +1,10 @@
 # Benchmarks
 
+These results are a reference for the setups described below. Suggestions,
+corrections, and independent results are welcome in
+[GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues). If you share
+results, include your platform, software versions, and how you ran the test.
+
 ## Clean-profile baseline
 
 Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using
@@ -34,6 +39,47 @@ cache reads, and output added together. The median total can differ from the
 sum of the component medians. The bridge's HTTP `usage` reports current context
 occupancy and estimates the cached share. It is not used for these totals.
 Neither context size nor recorded tokens measures account quota.
+
+## Memory footprint
+
+This separate test used the v0.3.0 Linux x86-64 bridge binary and agy 1.5.25
+on the same machine. Both `agy` in a terminal and the bridge with `agy acp`
+answered the same short prompt using `gemini-4-neon-medium`, with no tool
+calls. The terminal emulator and the HTTP client were outside the measured
+process trees. The bridge arm did not run OpenCode.
+
+We sampled `/proc/<pid>/smaps_rollup` for each process and its descendants
+about every 250 ms. PSS (proportional set size) divides shared memory among
+the processes using it, so it is useful for comparing process-tree totals.
+RSS (resident set size) describes an individual process here. The idle
+window was 4 to 9 seconds after the reply.
+
+| Setup | `agy` idle RSS | Go bridge idle RSS | Tree idle PSS | Tree sampled peak PSS |
+| --- | ---: | ---: | ---: | ---: |
+| `agy` interactive | 301.3 MiB | n/a | 288.4 MiB | 349.8 MiB |
+| Go bridge + `agy acp` | 258.9 MiB | 8.4 MiB | 254.5 MiB | 254.5 MiB |
+
+Values are medians from three runs per setup. Idle tree PSS ranged from
+287.5 to 291.0 MiB for `agy` interactive and from 253.3 to 262.9 MiB for
+the bridge with `agy acp`. The Go bridge's idle RSS ranged from 8.4 to
+8.6 MiB.
+
+The plugin measurement used OpenCode 2.4.5 in a separate test: load the
+model catalog in a fresh server profile with and without the plugin, then
+sample in the same idle window. The plugin runs inside OpenCode and starts
+a separate Go bridge. This test makes no model requests, so it does not
+start `agy acp`.
+
+| OpenCode setup | OpenCode process idle PSS | Go bridge idle RSS | Tree idle PSS |
+| --- | ---: | ---: | ---: |
+| Without the plugin | 246.5 MiB | n/a | 246.5 MiB |
+| With the plugin and managed bridge | 327.8 MiB | 7.8 MiB | 335.7 MiB |
+
+These are medians of three runs per setup. The total difference varied from
+12.3 to 89.2 MiB across paired runs. The managed bridge stayed between
+7.8 and 8.0 MiB RSS; most of the variation came from the OpenCode process.
+The comparison measures the whole setup and does not isolate the plugin's
+JavaScript heap. A full TypeScript port of the bridge was not tested.
 
 ## Historical method
 
@@ -108,9 +154,7 @@ not from parallel tool execution.
 
 ## Limits
 
-One model, one repository, two tasks, three runs per cell. The personalized
-exploration was not repeated after prompt trimming. We did not measure time to
-first token, CPU, or comparable memory peaks. One idle snapshot from the
-personalized setup showed roughly 9 MiB RSS for the bridge, 149 MiB for the
-shared `agy acp` process, and 14 relay processes. That snapshot is not a total
-for the process tree or a clean-profile result.
+The time and token benchmark covers one model, one repository, two tasks,
+and three runs per cell. The personalized exploration was not repeated after
+prompt trimming. We did not measure time to first token or CPU. The separate
+memory test does not cover tool-heavy sessions or compare against other bridges.

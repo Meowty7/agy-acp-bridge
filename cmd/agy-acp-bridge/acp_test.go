@@ -726,7 +726,8 @@ func TestACPImagesAreSentAsImageBlocks(t *testing.T) {
 func TestACPReadOfSavedOutputIsAnsweredLocally(t *testing.T) {
 	e := startACP(t)
 	brainDir = t.TempDir()
-	f := filepath.Join(brainDir, "c", ".system_generated", "steps", "1", "output.txt")
+	// agy names each brain directory after the ACP session it belongs to
+	f := filepath.Join(brainDir, "fake-1", ".system_generated", "steps", "1", "output.txt")
 	os.MkdirAll(filepath.Dir(f), 0o755)
 	os.WriteFile(f, []byte("alpha\nbeta\n"), 0o644)
 	r := parseReply(t, e.post("k", body("["+um("MODE:tool <<read|{\"path\":"+stringify(f)+"}>>")+"]", toolsRead)))

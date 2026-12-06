@@ -47,10 +47,16 @@ func startChild(cmd *exec.Cmd) (func(), error) {
 	kill := sync.OnceFunc(func() { windows.CloseHandle(job) })
 	go func() {
 		// Watch the process instead of its pipes, which descendants may still have open.
+		// Only a confirmed exit ends the job. If waiting fails, leave it to stop() and
+		// to the bridge's own exit, which closes the handle.
+		exited := false
 		_ = cmd.Process.WithHandle(func(handle uintptr) {
-			_, _ = windows.WaitForSingleObject(windows.Handle(handle), windows.INFINITE)
+			event, err := windows.WaitForSingleObject(windows.Handle(handle), windows.INFINITE)
+			exited = err == nil && event == windows.WAIT_OBJECT_0
 		})
-		kill()
+		if exited {
+			kill()
+		}
 	}()
 	return kill, nil
 }

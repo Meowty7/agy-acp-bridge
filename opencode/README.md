@@ -10,19 +10,21 @@ the same version on first run, checks it against the release's `SHA256SUMS`, cac
 `XDG_CACHE_HOME` is unset), and then runs it with your arguments.
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
 ```
 
-Run `agy-acp-bridge opencode-config` to print the OpenCode V2 provider block, or add
-`github:Meowty7/agy-acp-bridge#v0.3.0::path:npm` to `plugins` in `opencode.json`.
-See [OpenCode setup](https://github.com/Meowty7/agy-acp-bridge#opencode) for details.
+Run `agy-acp-bridge opencode-config` to print the OpenCode V2 provider block. To use this
+folder as an OpenCode V2 plugin instead, run
+`opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`; no package
+manager is needed. See
+[Quick start with OpenCode](https://github.com/Meowty7/agy-acp-bridge#quick-start-with-opencode).
 
 | Variable | Use |
 | --- | --- |
 | `AGY_ACP_BRIDGE_BIN` | Run this binary instead of downloading one. |
-| `AGY_ACP_BRIDGE_CACHE` | Cache directory. |
+| `AGY_ACP_BRIDGE_CACHE` | Cache root. The launcher keeps one subdirectory per package version inside it. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | Mirror holding the binaries and `SHA256SUMS`. |
 
 Tests: `node --test test/launcher.test.js` (or `bun test test/launcher.test.js`).

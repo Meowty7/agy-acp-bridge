@@ -3,11 +3,15 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/Meowty7/agy-acp-bridge/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/Meowty7/agy-acp-bridge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Meowty7/agy-acp-bridge?style=flat-square)](https://github.com/Meowty7/agy-acp-bridge/releases/latest)
 [![Go](https://img.shields.io/badge/go-1.27-00ADD8?style=flat-square)](go.mod)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-64748B?style=flat-square)](#install)
+[![License](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-64748B?style=flat-square)](#install-the-standalone-bridge)
 
 **English** | [Español](README.es.md)
 
-An OpenAI-compatible Go bridge for the official Antigravity ACP CLI, with client-side MCP tools.
+Use Antigravity models in OpenCode through your signed-in `agy` CLI.
+
+This is an OpenAI-compatible Go bridge for the official Antigravity ACP CLI, with client-side MCP
+tools.
 
 With ACP and streaming, OpenCode or another Chat Completions client receives `tool_calls`,
 applies its own permissions, runs the approved tools, and returns the results.
@@ -23,16 +27,113 @@ Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio �
 - One long-lived `agy acp` process shared by all conversations; only new messages are sent per turn.
 - The client's tools reach the model as MCP tools; agy's own built-in tools are declined by default.
 - Large tool results are folded to stay under agy's inline limit; the full text stays readable.
-- OpenCode's skill and MCP catalogs are shortened before they reach agy. In the short-edit benchmark this saved about 12k uncached input tokens per task.
+- OpenCode's skill and MCP catalogs are shortened before they reach agy.
 - Streams send SSE keep-alives during long turns.
 
 > [!NOTE]
 > **ACP mode** (`AGY_PROXY_BACKEND=acp`, recommended) supports **Linux, Windows, and macOS** (`amd64` and `arm64`).
 > Legacy `print` mode relies on Linux `ss` for tool routing.
 
-## Install
+## Quick start with OpenCode
 
-You also need the official Antigravity CLI (`agy`), signed in, on `PATH`.
+The provider may suspend Antigravity access for uses its terms forbid, and this project can't
+guarantee how the provider classifies this setup. Read [Scope and terms](#scope-and-terms)
+before using a personal subscription.
+
+Requirements:
+
+- OpenCode V2 (tested with 2.4.5) and `git` on `PATH`. OpenCode uses Git to install the plugin.
+- The official [Antigravity CLI](https://antigravity.google/docs/install) (`agy`, tested with
+  1.5.25), signed in, on `PATH`. When you're signed in, `agy usage` shows your quota.
+
+```sh
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"
+```
+
+The command works the same in Bash, zsh, PowerShell, and `cmd.exe`. It adds the plugin to your
+user-wide OpenCode configuration. In that string, `#semver:^0.3.1` installs the newest 0.3.x
+release, and `::path:opencode` names the repository folder that holds the plugin. OpenCode
+installs the plugin itself, whichever package manager you use. Neither Node.js nor the
+standalone install below is needed.
+
+The `^0.3.1` range updates itself to newer 0.3.x releases. To review each release before it
+runs, pin a tag instead: `github:Meowty7/agy-acp-bridge#v0.3.1::path:opencode`.
+
+To enable it for one project only, add the same string to that project's `opencode.json`
+instead:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"]
+}
+```
+
+Then open `/models` and type `Antigravity`. You should see eight model families, each with its
+effort variants (`low`, `medium`, `high`, `xhigh` where available). The screenshot shows the
+three Gemini families:
+
+![OpenCode's /models picker filtered to Antigravity's Gemini 4 Neon, Carbon, and Hydrogen models](docs/images/opencode-model-picker.png)
+
+What the plugin does:
+
+- **Downloads:** on first load, the bridge binary for your platform from the matching GitHub
+  release. It needs access to GitHub. On Windows, you don't install an `.exe` yourself.
+- **Checks:** the binary against that release's `SHA256SUMS`. That catches a damaged download,
+  not a compromised release. From v0.3.1, each release file also has a GitHub build provenance
+  attestation showing that this repository's release workflow built it from a tag. The plugin
+  doesn't check it; you can, with `gh attestation verify <file> --repo Meowty7/agy-acp-bridge`.
+- **Runs:** the bridge on `127.0.0.1` in ACP mode, with no environment variables to set, and
+  stops it when OpenCode exits.
+- **Reuses:** a bridge v0.3.0 or later already running on `127.0.0.1:8789` with your local
+  token. If another program uses that port, the plugin starts its own bridge on a free port.
+- **Leaves alone:** your default model and any existing `providers.antigravity` entry.
+
+See [Updating](#updating) for how new versions arrive.
+
+To uninstall, run `opencode plugin remove` with the same string you installed, for example
+`opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`. Then
+delete:
+
+- the downloaded binaries in `~/.cache/agy-acp-bridge/` (`%LOCALAPPDATA%\agy-acp-bridge\` on
+  Windows);
+- the bridge's working files in `~/.cache/agy-proxy/` (`%USERPROFILE%\.cache\agy-proxy\` on
+  Windows). `agy-proxy` is the internal name the bridge uses for its files and its
+  `AGY_PROXY_*` variables.
+
+The plugin's own bridge uses a temporary token and writes no token file. A
+`~/.config/agy-proxy/token` file exists only if you also ran the standalone bridge.
+
+## Performance
+
+OpenCode with the bridge (clean profile) vs. `agy` directly. Both used agy 1.5.25
+and `gemini-4-neon-medium`, with the same prompts and repository snapshot.
+
+| Task | Setup | Wall time | Total tokens |
+| --- | --- | ---: | ---: |
+| Multi-file exploration | OpenCode + bridge | 57.4 s | 180.1k |
+| Multi-file exploration | `agy` CLI | 72.8 s | 239.9k |
+| Short edit | OpenCode + bridge | 22.8 s | 68.3k |
+| Short edit | `agy` CLI | 20.8 s | 43.9k |
+
+Each row is the median of three runs. Both setups passed every check. Total
+tokens include cache reads. See the [benchmark method, token breakdown, and
+run-to-run variation](docs/benchmarks.md#clean-profile-baseline).
+
+On Linux x86-64, the Go bridge itself used **about 9 MiB of RAM (RSS)** at
+idle after a short reply. See the [memory measurements](docs/benchmarks.md#memory-footprint)
+for the separate `agy acp` process, the comparison with the interactive CLI,
+and the optional OpenCode plugin.
+
+These benchmarks are reference measurements for the tested setup. Suggestions,
+corrections, and independent results are welcome in
+[GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues).
+
+## Install the standalone bridge
+
+This section installs the standalone bridge, for other clients or a manually configured
+provider. You don't need it for the OpenCode plugin. The official Antigravity CLI (`agy`),
+signed in, must be on `PATH`.
 
 **Go** (Go 1.27 or newer):
 
@@ -43,28 +144,44 @@ go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 **npm, pnpm or Bun**, from the tarball attached to each GitHub release:
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.0/meowty7-agy-acp-bridge-0.3.0.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
 ```
+
+To run it without a global install, pass the same URL to `npx`, `pnpm dlx`, or
+`bunx -p <url> agy-acp-bridge`, followed by the bridge's arguments.
 
 The package is a small launcher with no install scripts. On first run it downloads the
 binary for your OS and architecture from the same release, checks it against `SHA256SUMS`, and
 caches it under `~/.cache/agy-acp-bridge/<version>/` (or `%LOCALAPPDATA%\agy-acp-bridge\<version>\`
-on Windows). Details: [npm/README.md](npm/README.md).
+on Windows). Details: [opencode/README.md](opencode/README.md).
 
 **Prebuilt binary**: download the binary for your platform (`linux`, `windows`, or `darwin`,
 `amd64` or `arm64`) and `SHA256SUMS` from the
 [releases page](https://github.com/Meowty7/agy-acp-bridge/releases), then verify its checksum.
+From v0.3.1, you can also confirm where it was built with
+`gh attestation verify <file> --repo Meowty7/agy-acp-bridge`.
 
-## Quick start
+## Standalone quick start
+
+The default backend is the legacy `print` mode, so set `AGY_PROXY_BACKEND=acp`.
+
+**Linux / macOS:**
 
 ```sh
 AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
 ```
 
+**Windows (PowerShell):**
+
+```powershell
+$env:AGY_PROXY_BACKEND="acp"; $env:AGY_PROXY_PORT="8789"; agy-acp-bridge
+```
+
 The bridge listens on `127.0.0.1` and writes a local bearer token to
-`${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` on first start. That token only protects the local
+`${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` (`%USERPROFILE%\.config\agy-proxy\token` on
+Windows) on first start. That token only protects the local
 HTTP API; it is not a provider credential.
 
 ```sh
@@ -76,27 +193,7 @@ curl http://127.0.0.1:8789/v1/chat/completions \
 
 ### OpenCode
 
-**Option 1: OpenCode V2 plugin**
-
-OpenCode uses Git to install this plugin from GitHub. Make sure `git` is on your `PATH`.
-Add the package to `plugins` in your project's `opencode.json` (or `~/.config/opencode/opencode.json`):
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    "github:Meowty7/agy-acp-bridge#v0.3.0::path:npm"
-  ]
-}
-```
-
-OpenCode registers the `antigravity` provider with eight model families and their available
-effort variants. It reuses an ACP bridge (v0.3.0 or later) on `127.0.0.1:8789` when it can verify
-that the bridge has the local token.
-Otherwise, if no bridge is running, the plugin downloads, verifies, and starts the Go binary
-automatically. This works without manually installing an `.exe` on Windows.
-The plugin leaves your default model and any existing `providers.antigravity` entry in place.
-The authenticated `agy` CLI is still required.
+**Option 1: OpenCode V2 plugin.** See [Quick start with OpenCode](#quick-start-with-opencode).
 
 **Option 2: Standalone bridge + manual provider config**
 
@@ -170,16 +267,30 @@ Restart=always
 WantedBy=default.target
 ```
 
-Make sure the service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names
+`ExecStart` assumes `go install`; adjust the path if you installed another way. Make sure the
+service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names
 share agy's on-disk namespace.
 
-## Performance
+## Updating
 
-In a clean OpenCode profile, the bridge completed one multi-file exploration task in
-57.4 s versus 72.8 s with `agy` CLI. For a short edit, the CLI used fewer tokens
-(43.9k versus 68.3k), with similar times. Both setups passed every check in three
-runs per task. See [benchmarks](docs/benchmarks.md#clean-profile-baseline) for token
-breakdowns, method, and limits.
+Release notes are on the [releases page](https://github.com/Meowty7/agy-acp-bridge/releases).
+
+- **OpenCode plugin with `#semver:^0.3.1`**: OpenCode checks for a newer 0.3.x tag when it
+  starts and every 24 hours, then installs and reloads it. The new plugin downloads and checks
+  the bridge binary of the same version, so new code runs without a manual review. For a later
+  minor release, such as 0.4.x, change the range yourself; watch the repository's releases to
+  hear about it.
+- **OpenCode plugin pinned to a tag**, such as `#v0.3.1`: OpenCode keeps that version, and
+  `opencode plugin check` does not report newer tags. Edit the tag to update. Pin a tag if you
+  want to review each release before it runs.
+- **Installed with `#v0.3.0::path:npm`**: that release keeps working. From v0.3.1 the plugin
+  folder is `opencode`, so run `opencode plugin remove "github:Meowty7/agy-acp-bridge#v0.3.0::path:npm"`
+  and then the install command in [Quick start with OpenCode](#quick-start-with-opencode).
+- **Bridge service on port 8789**: the plugin reuses only bridges v0.3.0 or later. If an older
+  one is running there, the plugin fails to load with `Cannot verify the ACP bridge`. Update or
+  stop that service.
+- **npm, pnpm, or Bun**: install the tarball URL of the new release.
+- **Go**: run `go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest` again.
 
 ## Documentation
 
@@ -193,8 +304,8 @@ breakdowns, method, and limits.
 
 ```sh
 go vet ./... && go test -race ./...   # offline: a fake agy, loopback listeners, no account needed
-node --test npm/test/launcher.test.js # npm launcher
-scripts/release-assets.sh 0.3.0 dist  # platform binaries, SHA256SUMS, npm tarball
+node --test opencode/test/launcher.test.js # npm launcher
+scripts/release-assets.sh 0.3.1 dist  # platform binaries, SHA256SUMS, npm tarball
 ```
 
 Pushing a `v*` tag builds the assets and creates a draft release. Review the test results and
@@ -208,11 +319,19 @@ This implements a subset of the OpenAI Chat Completions API (`/v1/chat/completio
 back to the default model.
 
 Antigravity and its `agy` CLI belong to their provider. This independent project does not
-distribute the CLI and is not affiliated with or endorsed by its provider or OpenAI. You are
-responsible for using your account within the provider's terms; read the
-[Antigravity FAQ](https://antigravity.google/docs/faq) on third-party harnesses before using a
-personal subscription through any bridge.
+distribute the CLI and is not affiliated with or endorsed by its provider or OpenAI.
+
+The [Antigravity FAQ](https://antigravity.google/docs/faq#can-i-use-third-party-software-such-as-claude-code-openclaw-or-opencode-with-my-antigravity-account)
+permits running the unmodified Antigravity harness through its supported interfaces, including
+wrapping it in a third-party UI through ACP. It does not permit using Antigravity credentials
+directly in third-party software, repurposing the harness as "a raw model proxy for an external
+agent loop or inference backend", or sharing entitlements across users. It says violations may
+suspend your Antigravity access, with an appeal path and no effect on the rest of your Google
+account, and suggests a Gemini API key for third-party agents that call models directly. This bridge runs the official `agy acp` process and does not
+read its credentials, but your client, not `agy`, runs the tools. We make no claim about how
+the provider classifies this setup. You are responsible for using your account within the
+provider's terms; read the FAQ before using a personal subscription through any bridge.
 
 ## License
 
-No license has been chosen yet. Until one is added, the default copyright rules apply.
+[MIT](LICENSE)
