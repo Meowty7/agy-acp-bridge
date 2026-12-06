@@ -5,6 +5,40 @@ corrections, and independent results are welcome in
 [GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues). If you share
 results, include your platform, software versions, and how you ran the test.
 
+## Lean ACP mode
+
+We compared the same bridge binary, built from `baed0fc`, on Linux x86-64 with
+OpenCode 2.4.5, agy 1.5.25, and Gemini 4 Neon Medium. The OpenCode plugin managed
+the bridge. Each execution used a fresh synthetic profile and workspace. No
+external MCP servers were configured; normal OpenCode tools remained available.
+The only relevant change was `AGY_PROXY_ACP_LEAN` unset (standard) versus `1`
+(lean).
+
+We alternated the order across three rounds: standard/lean, lean/standard, then
+standard/lean. Each mode completed all nine checks, with no tool errors. Each
+round had three turns: remember a code for later and return an exact marker
+without tools; read and edit only the second line of a two-line file, verifying
+the first line was unchanged; then recall the code, first line, and an
+instruction available only to OpenCode.
+
+The table shows medians across the three rounds; values in parentheses are ranges.
+
+| Mode | Total tokens | Input, uncached | Cache reads | Output | Wall time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard | 78,422 (78,244–78,519) | 24,256 | 53,642 | 504 | 22.22 s (18.09–23.38) |
+| Lean | 30,272 (29,995–30,329) | 14,557 | 15,258 | 457 | 17.07 s (16.96–19.41) |
+
+Lean processed 61% fewer tokens and used 40% less uncached input. The time
+ranges overlap, so a short task is not a promise of faster execution. Wall time
+is the sum of three CLI calls, including agy's lazy startup, and excludes the
+initial OpenCode server startup.
+
+We grouped agy's raw session/prompt usage by the task's ACP session and excluded
+auxiliary calls, including title generation. These figures are not account
+quota. Median components may not sum to the median total. Lean remains opt-in;
+it does not replace the standard ACP agent and does not support
+`AGY_PROXY_ACP_BUILTINS=allow`.
+
 ## Clean-profile baseline
 
 Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using

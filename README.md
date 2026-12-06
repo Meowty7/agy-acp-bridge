@@ -131,6 +131,7 @@ and `gemini-4-neon-medium`, with the same prompts and repository snapshot.
 Each row is the median of three runs. Both setups passed every check. Total
 tokens include cache reads. See the [benchmark method, token breakdown, and
 run-to-run variation](docs/benchmarks.md#clean-profile-baseline).
+See the [lean ACP mode comparison](docs/benchmarks.md#lean-acp-mode).
 
 On Linux x86-64, the Go bridge itself used **about 9 MiB of RAM (RSS)** at
 idle after a short reply. See the [memory measurements](docs/benchmarks.md#memory-footprint)

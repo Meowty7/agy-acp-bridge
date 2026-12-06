@@ -133,6 +133,7 @@ Cada fila muestra la mediana de tres ejecuciones. Ambas configuraciones pasaron
 todas las comprobaciones. Los tokens totales incluyen las lecturas de caché.
 Consulta la [metodología, el desglose de tokens y la variación entre
 ejecuciones](docs/benchmarks.md#clean-profile-baseline).
+Consulta la [comparación del modo ACP lean](docs/benchmarks.md#lean-acp-mode).
 
 En Linux x86-64, el proceso del puente Go usó **unos 9 MiB de RAM (RSS)** en
 reposo tras una respuesta corta. Las [mediciones de memoria](docs/benchmarks.md#memory-footprint)
