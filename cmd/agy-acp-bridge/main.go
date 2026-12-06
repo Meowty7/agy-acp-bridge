@@ -550,13 +550,13 @@ func callTool(w http.ResponseWriter, r *http.Request, run *run, params, rpcID an
 	}
 	select {
 	case body := <-p.reply:
-		sendJSON(w, 200, foldResultBody(body, owner))
+		sendJSON(w, 200, p.formatResult(body, owner))
 	case <-hold:
 		mu.Lock()
 		select {
 		case body := <-p.reply: // the result came at the same moment
 			mu.Unlock()
-			sendJSON(w, 200, foldResultBody(body, owner))
+			sendJSON(w, 200, p.formatResult(body, owner))
 			return
 		default:
 		}
@@ -617,7 +617,7 @@ func waitResult(r *http.Request, run *run, p *parked, owner string, reply func(a
 		mu.Lock()
 		delete(run.heldCalls, p.id)
 		mu.Unlock()
-		reply(get(foldResultBody(body, owner), "result")) // answer under this request's id
+		reply(get(p.formatResult(body, owner), "result")) // answer under this request's id
 	case <-t.C:
 		reply(stillRunning(p))
 	case <-r.Context().Done():

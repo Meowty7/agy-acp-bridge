@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	toon "github.com/toon-format/toon-go"
 )
 
 func newTestRun() (*run, *sink) {
@@ -241,6 +245,10 @@ func TestResultWithoutAMatchingToolMessageSaysSo(t *testing.T) {
 }
 
 func TestACPToonToolResult(t *testing.T) {
+	savedCap, savedReadBudget := resultCap, readBudget
+	resultCap, readBudget = 8800, 10
+	t.Cleanup(func() { resultCap, readBudget = savedCap, savedReadBudget })
+
 	const rows = `[{"ticket_id":1,"assigned_department":"sales","active":true},{"ticket_id":2,"assigned_department":"support","active":false},{"ticket_id":3,"assigned_department":"sales","active":true}]`
 	const encoded = "TOON:\n[3]{active,assigned_department,ticket_id}:\n  true,sales,1\n  false,support,2\n  true,sales,3"
 	const note = "OpenCode note."
@@ -278,6 +286,11 @@ func TestACPToonToolResult(t *testing.T) {
 			mu.Unlock()
 			body := <-p.reply
 			parts, _ := get(get(body, "result"), "content").([]any)
+			if len(parts) != 1 || get(parts[0], "text") != tc.input+"\n\n"+note {
+				t.Errorf("queued reply should stay raw until the HTTP writer formats it: %s", stringify(body))
+			}
+			body = p.formatResult(body, "test-session")
+			parts, _ = get(get(body, "result"), "content").([]any)
 			if len(parts) != 1 || get(parts[0], "text") != tc.want+"\n\n"+note {
 				t.Fatalf("got %s; want %q plus note", stringify(body), tc.want)
 			}
@@ -288,15 +301,51 @@ func TestACPToonToolResult(t *testing.T) {
 		savedCap := resultCap
 		resultCap = len(rows) // The original only exceeds the cap once its note is attached.
 		t.Cleanup(func() { resultCap = savedCap })
-		if got := toonToolResult("lookup", rows, rows, len(note)+2); got != rows {
+		if got := toonToolResult("lookup", rows, len(note)+2); got != rows {
 			t.Fatalf("result that will be folded must stay intact: %q", got)
 		}
 	})
 	t.Run("requires actual text", func(t *testing.T) {
 		t.Setenv("AGY_PROXY_TOON_TOOLS", "lookup")
 		content := []any{obj{{"type", "text"}, {"text", []any{rows}}}}
-		if got := toonToolResult("lookup", content, textOf(content), 0); got != rows {
-			t.Fatalf("coerced result must stay intact: %q", got)
+		r, _ := newTestRun()
+		r.acp = true
+		p := &parked{id: "p", rpcID: 1.0, sent: true, reply: make(chan obj, 1)}
+		msg := obj{{"role", "tool"}, {"tool_call_id", p.id}, {"content", content}}
+		mu.Lock()
+		r.bridgeCall("lookup", nil, p)
+		r.queued = nil
+		r.resume([]any{msg}, newSink(true, "i", 1, "m"), nil)
+		r.kill("")
+		mu.Unlock()
+		body := <-p.reply
+		if p.toonTextBytes != 0 {
+			t.Fatal("coerced content must not be marked for TOON formatting")
+		}
+		body = p.formatResult(body, "test-session")
+		parts, _ := get(get(body, "result"), "content").([]any)
+		if len(parts) != 1 || get(parts[0], "text") != rows {
+			t.Fatalf("coerced result must stay intact: %s", stringify(body))
+		}
+	})
+	t.Run("preserves scalar types", func(t *testing.T) {
+		t.Setenv("AGY_PROXY_TOON_TOOLS", "lookup")
+		input := `[{"amount_in_usd":12.5,"record, id":"001","description":"open, review","resolved":null},` +
+			`{"amount_in_usd":0.125,"record, id":"","description":"a\nb","resolved":false},` +
+			`{"amount_in_usd":-1.5,"record, id":"true","description":"null","resolved":true}]`
+		encoded := toonToolResult("lookup", input, 0)
+		if !strings.HasPrefix(encoded, "TOON:\n") {
+			t.Fatalf("expected a TOON table, got %q", encoded)
+		}
+		var want, got any
+		if err := json.Unmarshal([]byte(input), &want); err != nil {
+			t.Fatal(err)
+		}
+		if err := toon.UnmarshalString(strings.TrimPrefix(encoded, "TOON:\n"), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("decoded TOON = %#v; want %#v", got, want)
 		}
 	})
 }

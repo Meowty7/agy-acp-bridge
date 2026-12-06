@@ -13,7 +13,33 @@ import (
 	toon "github.com/toon-format/toon-go"
 )
 
-func toonToolResult(tool string, content any, text string, suffixBytes int) string {
+// Format the live reply after taking it from the channel, outside the run mutex.
+func (p *parked) formatResult(body obj, owner string) obj {
+	if p.toonTextBytes > 0 {
+		// resume pairs this metadata with a reply containing one text block.
+		parts := get(get(body, "result"), "content").([]any)
+		part := parts[0].(obj)
+		text := get(part, "text").(string)
+		original, suffix := text[:p.toonTextBytes], text[p.toonTextBytes:]
+		if encoded := toonToolResult(p.tool, original, len(suffix)); encoded != original {
+			part.set("text", encoded+suffix)
+		}
+	}
+	return foldResultBody(body, owner)
+}
+
+func isTOONSourceText(content any) bool {
+	if parts, ok := content.([]any); ok {
+		if len(parts) != 1 || get(parts[0], "type") != "text" {
+			return false
+		}
+		content = get(parts[0], "text")
+	}
+	_, ok := content.(string)
+	return ok
+}
+
+func toonToolResult(tool, text string, suffixBytes int) string {
 	switch tool {
 	case "", "read", "write", "edit", "multiedit", "apply_patch", "bash", "shell":
 		return text
@@ -24,16 +50,7 @@ func toonToolResult(tool string, content any, text string, suffixBytes int) stri
 	}) {
 		return text
 	}
-	if parts, ok := content.([]any); ok {
-		if len(parts) != 1 || get(parts[0], "type") != "text" {
-			return text
-		}
-		content = get(parts[0], "text")
-	}
-	if _, ok := content.(string); !ok {
-		return text
-	}
-	// Conversion runs under the run mutex. Bound the work even with result folding disabled.
+	// Bound converter work even with result folding disabled.
 	if len(text) > 32*1024 || (resultCap > 0 && len(text)+suffixBytes > resultCap) ||
 		!strings.HasPrefix(strings.TrimSpace(text), "[") {
 		return text

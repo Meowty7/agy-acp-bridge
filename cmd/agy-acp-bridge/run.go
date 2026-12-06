@@ -96,6 +96,9 @@ type parked struct {
 	sent  bool      // OpenCode has seen this call
 	reply chan obj  // JSON-RPC response; the HTTP goroutine folds and serializes it outside mu
 	since time.Time // when agy made the call
+
+	// Byte length before the suffix, set on eligible text before sending the reply.
+	toonTextBytes int
 }
 
 // agy drops an MCP call after three minutes ("timed out after 3m0s"; no setting or progress
@@ -905,8 +908,8 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 			if get(t, "tool_call_id") == p.id {
 				content := get(t, "content")
 				text = textOf(content)
-				if r.acp {
-					text = toonToolResult(p.tool, content, text, len(suffix))
+				if r.acp && isTOONSourceText(content) {
+					p.toonTextBytes = len(text)
 				}
 				break
 			}
