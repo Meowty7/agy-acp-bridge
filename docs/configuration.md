@@ -17,14 +17,16 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_PROMPT_MAX` | `180000` | Largest prompt text sent to agy in one piece. |
 | `AGY_PROXY_DESC_MAX` | `600` | Tool descriptions are cut to this many characters (agy reads every schema). |
 | `AGY_PROXY_CAVEMAN` | on | `0` drops the built-in "terse output" instruction. |
+| `AGY_PROXY_STYLE` | — | Response-style instruction; empty or whitespace-only values are ignored. `AGY_PROXY_CAVEMAN=0` takes precedence. Requires a build from current source. |
 | `AGY_PROXY_DEBUG` | off | Any value enables extra routing logs. |
 
 ## ACP backend
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGY_PROXY_ACP_CWD` | `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/acp-cwd` | Working directory of agy and its sessions. Keep it out of `/tmp`: agy reads and writes there without asking. |
+| `AGY_PROXY_ACP_CWD` | `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/acp-cwd` | Working directory for standard ACP's process and sessions. In lean mode, the agy process starts in a temporary directory; this setting still controls session working directories. Keep it out of `/tmp`: agy reads and writes there without asking. |
 | `AGY_PROXY_ACP_BUILTINS` | `deny` | `deny` declines agy's own tools (shell, file edits); only reads of the session's own tool schemas and saved output are allowed. `allow` lets them run. This is a permission policy, not an OS sandbox. |
+| `AGY_PROXY_ACP_LEAN` | unset | In builds from current source, unset or empty selects lean with `AGY_PROXY_ACP_BUILTINS=deny` and standard ACP with `allow`. `0` forces standard; `1` forces lean, but errors with `allow`. Not included in packaged v0.3.1 binaries. |
 | `AGY_PROXY_ACP_SLOTS` | `16` | MCP server names (`ocb0`…) per `agy acp` process before it is replaced. |
 | `AGY_PROXY_ACP_TRIM` | `skills,mcp` | Shorten OpenCode's `<available_skills>` and `<mcp_instructions>` blocks to their names. `skills` or `mcp` alone, or `off`. |
 | `AGY_PROXY_ACP_HISTORY_IMAGE_THRESHOLD_BYTES` | `0` (off) | When a conversation is replayed in full and earlier images exceed this many base64 bytes, they are replaced by a placeholder. |
@@ -35,7 +37,7 @@ project's earlier name so existing setups keep working.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGY_PROXY_RESULT_CAP` | `8800` | Tool results longer than this many UTF-8 bytes are folded to head and tail; the full text is saved under `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/spills/` (mode 0600, removed after 24 h). `0` disables folding. |
+| `AGY_PROXY_RESULT_CAP` | `8800` | Tool results longer than this many UTF-8 bytes are folded to head and tail; the full text is saved under `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/spills/` (mode 0600). A later save triggers a cleanup of files older than 24 h, at most once per hour. `0` disables folding. |
 | `AGY_PROXY_SPILL_READ_MAX` | `8000` | Page size when the model reads a saved result back. |
 | `AGY_PROXY_READ_BUDGET` | `10` | Consecutive read calls before the model is nudged to act on what it has. |
 | `AGY_PROXY_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Where agy stores its own oversized outputs, which the bridge reads back locally. |
@@ -44,6 +46,39 @@ project's earlier name so existing setups keep working.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGY_ACP_BRIDGE_BIN` | — | Use this binary instead of downloading one. |
-| `AGY_ACP_BRIDGE_CACHE` | `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge/<version>` | Where the downloaded binary is kept. |
+| `AGY_ACP_BRIDGE_BIN` | — | Use this binary instead of downloading one. For a plugin-managed bridge, set it in the environment used to start the OpenCode server. |
+| `AGY_ACP_BRIDGE_CACHE` | `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge` | Cache root, including for a custom path; the launcher stores binaries in `<root>/<version>/`. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | the GitHub release of the package version | Base URL holding the binaries and `SHA256SUMS` (for mirrors). |
+
+## Testing lean with the plugin
+
+The v0.3.1 plugin launcher downloads the v0.3.1 bridge, including when the plugin itself comes from
+a source checkout. To test current-source ACP behavior, run `go install ./cmd/agy-acp-bridge` from
+the checkout and set `AGY_ACP_BRIDGE_BIN` to the resulting absolute binary path in the environment
+that starts the OpenCode server. A running server does not inherit environment changes made later
+in the shell. To make the plugin start this binary instead of reusing a bridge, configure a free
+plugin port. For example, in `opencode.json`:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode",
+      "options": {
+        "port": 8791,
+        "providerID": "antigravity-lean-test"
+      }
+    }
+  ]
+}
+```
+
+Use or replace this plugin entry in the test profile, do not duplicate it; port 8791 must be free.
+The distinct provider ID avoids interfering with `providers.antigravity`; select
+`antigravity-lean-test/gemini-4-neon`. Run `AGY_ACP_BRIDGE_BIN=/absolute/path/to/agy-acp-bridge
+opencode --standalone` with that profile and checkout configured.
+
+The plugin reuses a recognized bridge only after verifying its token; if verification fails, setup
+errors. If another program occupies 8789, the default behavior is to start the plugin-managed bridge
+on a free port. When `port` is explicitly configured, the plugin tries that port and errors if it
+is occupied.

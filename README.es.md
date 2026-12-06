@@ -56,7 +56,9 @@ instala el plugin por su cuenta, uses el gestor de paquetes que uses. No necesit
 instalación independiente de más abajo.
 
 OpenCode busca nuevas versiones 0.3.x al arrancar y las instala. Para quedarte en una versión
-concreta, fija una etiqueta: `github:Meowty7/agy-acp-bridge#v0.3.1::path:opencode`.
+concreta, fija una etiqueta: `github:Meowty7/agy-acp-bridge#v0.3.1::path:opencode`. Para actualizar
+una instalación fijada, cambia a la nueva etiqueta. Para migrar una referencia antigua
+`::path:npm`, quita esa entrada del plugin y añade la referencia `::path:opencode`.
 
 Para activarlo solo en un proyecto, añade la misma cadena al `opencode.json` de ese proyecto:
 
@@ -84,8 +86,10 @@ Qué hace el plugin:
   `gh attestation verify <archivo> --repo Meowty7/agy-acp-bridge`.
 - **Ejecuta:** el puente en `127.0.0.1` en modo ACP, sin variables de entorno que definir, y lo
   detiene al cerrar OpenCode.
-- **Reutiliza:** un puente v0.3.0 o posterior que ya esté en `127.0.0.1:8789` con tu token local.
-  Si otro programa ocupa ese puerto, el plugin arranca su propio puente en un puerto libre.
+- **Reutiliza:** un puente reconocido en `127.0.0.1:8789` tras verificar su token; si la
+  verificación falla, la configuración da error. Si otro programa ocupa ese puerto, el plugin
+  arranca en un puerto libre de forma predeterminada. Un `port` configurado explícitamente se
+  intenta tal cual y da error si está ocupado. Consulta [puertos y reutilización](docs/configuration.md#testing-lean-with-the-plugin).
 - **No toca:** tu modelo predeterminado ni una entrada `providers.antigravity` existente.
 
 Para personalizar el estilo de respuesta, define `AGY_PROXY_STYLE` antes de arrancar el puente;
@@ -95,13 +99,25 @@ herramientas. Un puente iniciado por el plugin hereda el entorno de OpenCode; si
 configura el entorno del servicio que lo inicia. `AGY_PROXY_CAVEMAN=0` funciona en v0.3.1;
 `AGY_PROXY_STYLE` requiere compilar el código fuente actual.
 
-Para usar un agente ACP mínimo, define `AGY_PROXY_ACP_LEAN=1` en el entorno del puente antes de
-iniciarlo (el entorno de OpenCode si lo administra el plugin, o el del servicio si se reutiliza un
-puente). El puente inicia `agy` con un agente mínimo en un directorio temporal y desactiva las
+Las compilaciones del código fuente actual usan ACP lean de forma predeterminada cuando
+`AGY_PROXY_ACP_BUILTINS=deny` (el valor predeterminado) y `AGY_PROXY_ACP_LEAN` no está definido o
+está vacío. Lean inicia `agy` con un agente mínimo en un directorio temporal y desactiva las
 personalizaciones y herramientas nativas, pero conserva las instrucciones del cliente y las
-herramientas MCP. Las herramientas integradas de ACP se deniegan de forma predeterminada; este modo
-no se puede combinar con `AGY_PROXY_ACP_BUILTINS=allow`. Esta opción requiere compilar el código
-fuente actual y no está disponible en v0.3.1.
+herramientas MCP. Define `AGY_PROXY_ACP_LEAN=0` para forzar ACP estándar o `=1` para forzar lean.
+Con `AGY_PROXY_ACP_BUILTINS=allow`, si `AGY_PROXY_ACP_LEAN` no está definido o está vacío se usa
+ACP estándar automáticamente; forzar lean con `=1` en esa configuración da error. Los binarios
+empaquetados de v0.3.1 no incluyen lean; solo está disponible al compilar el código fuente actual.
+El backend independiente sigue usando `print` de forma predeterminada; el plugin de OpenCode sigue
+seleccionando ACP.
+
+El lanzador del plugin v0.3.1 descarga el puente v0.3.1 aunque instales el plugin desde el código
+fuente. Para probar lean, compila el puente con `go install ./cmd/agy-acp-bridge` desde un checkout
+y define `AGY_ACP_BRIDGE_BIN` con su ruta absoluta en el entorno con el que se inicia el servidor de
+OpenCode. Un servidor que ya está ejecutándose no hereda variables que definas después en la
+terminal. Para probar con un puente aparte, configura un `port` libre en el plugin o asegúrate de
+que no haya un puente existente; consulta el [ejemplo de puerto del plugin](docs/configuration.md#testing-lean-with-the-plugin).
+`opencode --standalone` por sí solo no evita que se reutilice un puente en el puerto configurado
+(8789 de forma predeterminada).
 
 Para desinstalarlo, ejecuta `opencode plugin remove` con la misma cadena que instalaste, por
 ejemplo `opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`.
@@ -133,7 +149,8 @@ Cada fila muestra la mediana de tres ejecuciones. Ambas configuraciones pasaron
 todas las comprobaciones. Los tokens totales incluyen las lecturas de caché.
 Consulta la [metodología, el desglose de tokens y la variación entre
 ejecuciones](docs/benchmarks.md#clean-profile-baseline).
-Consulta la [comparación del modo ACP lean](docs/benchmarks.md#lean-acp-mode).
+Estos resultados de exploración y edición corta son anteriores a lean. Consulta la
+[comparación del modo ACP lean](docs/benchmarks.md#lean-acp-mode).
 
 En Linux x86-64, el proceso del puente Go usó **unos 9 MiB de RAM (RSS)** en
 reposo tras una respuesta corta. Las [mediciones de memoria](docs/benchmarks.md#memory-footprint)
@@ -191,7 +208,7 @@ El puente escucha en `127.0.0.1` y genera un token bearer local en `${XDG_CONFIG
 
 ```sh
 curl http://127.0.0.1:8789/v1/chat/completions \
-  -H "Authorization: Bearer $(cat ~/.config/agy-proxy/token)" \
+  -H "Authorization: Bearer $(cat "${XDG_CONFIG_HOME:-$HOME/.config}/agy-proxy/token")" \
   -H 'Content-Type: application/json' \
   -d '{"model":"gemini-4-neon-medium","messages":[{"role":"user","content":"Reply with OK"}]}'
 ```
@@ -241,6 +258,8 @@ El catálogo generado incluye una sola entrada por familia de modelo, con varian
 ```
 
 Elige `antigravity/gemini-4-neon#high` para esfuerzo alto, por ejemplo. Sin variante, OpenCode usa `medium`. Para establecer Neon como modelo predeterminado, ejecuta `agy-acp-bridge opencode-config --set-default` y copia también el campo `model` en el nivel superior.
+
+Si tus agentes o comandos guardados usan selectores antiguos con el esfuerzo como sufijo, cambia, por ejemplo, `antigravity/gemini-4-neon-high` por `antigravity/gemini-4-neon#high`.
 
 ### Servicio systemd de usuario (Linux)
 

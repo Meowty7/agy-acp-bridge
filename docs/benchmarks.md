@@ -11,8 +11,10 @@ We compared the same bridge binary, built from `baed0fc`, on Linux x86-64 with
 OpenCode 2.4.5, agy 1.5.25, and Gemini 4 Neon Medium. The OpenCode plugin managed
 the bridge. Each execution used a fresh synthetic profile and workspace. No
 external MCP servers were configured; normal OpenCode tools remained available.
-The only relevant change was `AGY_PROXY_ACP_LEAN` unset (standard) versus `1`
-(lean).
+The only relevant change in this historical comparison was `AGY_PROXY_ACP_LEAN`
+unset (standard) versus `1` (lean), measured at `baed0fc`. To reproduce it with
+current source, first [build and select that binary for the plugin](configuration.md#testing-lean-with-the-plugin),
+then use `AGY_PROXY_ACP_LEAN=0` for standard and `=1` for lean.
 
 We alternated the order across three rounds: standard/lean, lean/standard, then
 standard/lean. Each mode completed all nine checks, with no tool errors. Each
@@ -35,11 +37,14 @@ initial OpenCode server startup.
 
 We grouped agy's raw session/prompt usage by the task's ACP session and excluded
 auxiliary calls, including title generation. These figures are not account
-quota. Median components may not sum to the median total. Lean remains opt-in;
-it does not replace the standard ACP agent and does not support
+quota. Median components may not sum to the median total. In current source,
+lean is the default when `AGY_PROXY_ACP_BUILTINS=deny`; it does not support
 `AGY_PROXY_ACP_BUILTINS=allow`.
 
 ## Clean-profile baseline
+
+These exploration and short-edit measurements predate lean; they do not describe
+the lean ACP default.
 
 Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using
 `gemini-4-neon-medium`. The OpenCode side ran standalone with a fresh home and

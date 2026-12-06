@@ -53,6 +53,7 @@ func startACP(t *testing.T, env ...string) *acpEnv {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("FAKE_LOG", e.log)
 	t.Setenv("FAKE_STATE", filepath.Join(dir, "state"))
+	t.Setenv("AGY_PROXY_ACP_LEAN", "0")
 	for i := 0; i+1 < len(env); i += 2 {
 		t.Setenv(env[i], env[i+1])
 	}
@@ -267,16 +268,16 @@ func TestACPToolRoundTripThroughTheRelay(t *testing.T) {
 }
 
 func TestACPConcurrentSessionsDoNotCrossTheirToolCalls(t *testing.T) {
-	t.Run("direct", checkACPConcurrentTools)
-	t.Run("lean", func(t *testing.T) {
-		t.Setenv("AGY_PROXY_ACP_LEAN", "1")
-		t.Setenv("FAKE_LAZY_TOOLS", "1")
-		checkACPConcurrentTools(t)
+	t.Run("direct", func(t *testing.T) {
+		checkACPConcurrentTools(t, false)
+	})
+	t.Run("lean by default", func(t *testing.T) {
+		checkACPConcurrentTools(t, true, "AGY_PROXY_ACP_LEAN", "", "FAKE_LAZY_TOOLS", "1")
 	})
 }
 
-func checkACPConcurrentTools(t *testing.T) {
-	e := startACP(t)
+func checkACPConcurrentTools(t *testing.T, wantLean bool, env ...string) {
+	e := startACP(t, env...)
 	var wg sync.WaitGroup
 	got := make([]string, 2)
 	for i, who := range []string{"A", "B"} {
@@ -304,7 +305,7 @@ func checkACPConcurrentTools(t *testing.T) {
 		s := get(p, "mcpServers").([]any)[0]
 		name := toStr(get(s, "name"))
 		names[name] = true
-		if os.Getenv("AGY_PROXY_ACP_LEAN") == "1" {
+		if wantLean {
 			prompt := toStr(get(get(get(get(p, "_meta"), "antigravity"), "systemPrompt"), "append"))
 			if !strings.Contains(prompt, "Use only the MCP server named "+strconv.Quote(name)) {
 				t.Errorf("session %s did not receive its MCP server name", name)
@@ -322,8 +323,7 @@ func checkACPConcurrentTools(t *testing.T) {
 }
 
 func TestACPLeanAgentRestoresToolSchemaAfterChildExit(t *testing.T) {
-	t.Setenv("AGY_PROXY_ACP_LEAN", "1")
-	e := startACP(t, "FAKE_RESUME_FAIL", "resume")
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_RESUME_FAIL", "resume")
 	u1, a1, u2 := um("MODE:echo <<one>>"), am("one"), um("MODE:echo <<two>>")
 	e.post("k", body("["+u1+"]", toolsA))
 	e.post("k", body("["+u1+","+a1+","+um("MODE:die")+"]", toolsA))
@@ -351,6 +351,27 @@ func TestACPLeanAgentRestoresToolSchemaAfterChildExit(t *testing.T) {
 	e.post("k", body("["+u1+","+a1+","+u2+","+am("two")+","+u3+","+am("ok")+","+um("other catalog")+"]", newCatalog))
 	if len(e.in("session/new")) != 3 {
 		t.Error("a changed tool description must start a fresh lean session")
+	}
+}
+
+func TestACPLeanSelection(t *testing.T) {
+	saved := acpBuiltins
+	t.Cleanup(func() { acpBuiltins = saved })
+	for _, tc := range []struct {
+		lean, builtins string
+		want           bool
+	}{
+		{"", "deny", true},
+		{"", "allow", false},
+		{"0", "deny", false},
+		{"1", "deny", true},
+		{"1", "allow", true}, // startup rejects this explicit combination
+	} {
+		t.Setenv("AGY_PROXY_ACP_LEAN", tc.lean)
+		acpBuiltins = tc.builtins
+		if got := acpLean(); got != tc.want {
+			t.Errorf("lean=%q builtins=%q: got %v, want %v", tc.lean, tc.builtins, got, tc.want)
+		}
 	}
 }
 

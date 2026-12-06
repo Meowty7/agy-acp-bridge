@@ -8,24 +8,28 @@ the bridge matches the unchanged prefix and sends only the new messages to the e
 An edited or shorter history, another model or another tool list starts a new session, primed
 with the full history. Sessions are reopened with `session/resume`, then `session/load`.
 
-The client's system prompt goes in the first prompt of a session, not through
-`_meta.antigravity.systemPrompt.append`: long agent prompts sent through `append` were refused with
-`RESOURCE_EXHAUSTED`. `append` carries only the bridge's own short policy text.
+Sessions register one MCP server only when the client provides tools. In standard ACP, agy loads
+the schemas eagerly and sees the tools directly; OpenCode receives `tool_calls`. In lean ACP, agy
+calls tools lazily through `call_mcp_tool` with `ServerName` and `ToolName` fields, and OpenCode
+still receives `tool_calls`. The client's system prompt goes in the first prompt of the dialogue,
+not in `_meta.antigravity.systemPrompt.append`, which avoids sending long client text through
+`append`. Lean adds the schemas and that session's own MCP server name to `append`.
 
 ## Tool relay
 
 Each session with tools gets one MCP server entry: this binary run as `agy-acp-bridge mcp-stdio`,
-which relays to `POST /mcp` with a random bridge id. agy sees the client's tools as
-`mcp_ocb<N>_<tool>`. When the model calls one, the bridge ends the HTTP response with
-`tool_calls`; the client runs the tool and sends the result in its next request, which the bridge
-hands back to the waiting MCP call.
+which relays to `POST /mcp` with a random bridge id. In standard ACP, agy sees the client's tools
+as `mcp_ocb<N>_<tool>`. In both modes, when the model calls a tool, the bridge ends the HTTP
+response with `tool_calls`; the client runs the tool and sends the result in its next request,
+which the bridge hands back to the waiting MCP call.
 
 agy keeps each MCP server's schemas under `~/.gemini/antigravity-cli/mcp/<name>/` and never removes
 them, so server names come from a fixed pool (`ocb0`…`ocb15`). On a clean shutdown the bridge
 removes only the directories it created.
 
-agy loads the schemas of servers passed over ACP eagerly and injects `toolSummary` (and similar)
-arguments into each call; the bridge strips those before the call reaches the client.
+In standard ACP, agy loads the schemas of servers passed over ACP eagerly and injects
+`toolSummary` (and similar) arguments into each call; the bridge strips those before the call
+reaches the client.
 
 ## Permission policy
 

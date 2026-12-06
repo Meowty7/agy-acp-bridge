@@ -10,7 +10,10 @@ import (
 const leanAgentName = "agy-acp-bridge-lean"
 
 func acpLean() bool {
-	return os.Getenv("AGY_PROXY_ACP_LEAN") == "1"
+	if setting := os.Getenv("AGY_PROXY_ACP_LEAN"); setting != "" {
+		return setting == "1"
+	}
+	return acpBuiltins == "deny"
 }
 
 // agy discovers the agent in the process directory; ACP sessions keep their own cwd.
