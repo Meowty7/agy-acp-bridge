@@ -10,39 +10,19 @@
 
 Use Antigravity models in OpenCode through your signed-in `agy` CLI.
 
-This is an OpenAI-compatible Go bridge for the official Antigravity ACP CLI, with client-side MCP
-tools.
+This Go bridge connects the official Antigravity ACP CLI to OpenCode and other OpenAI-compatible clients.
 
-With ACP and streaming, OpenCode or another Chat Completions client receives `tool_calls`,
-applies its own permissions, runs the approved tools, and returns the results.
-`agy` handles model access and sign-in. The bridge's bearer token protects only the local HTTP API.
+- With streaming ACP, OpenCode applies its own permissions to tool calls when you use Antigravity.
+- A long-lived `agy acp` process serves conversations; each conversation has an ACP session that sends only new messages per turn when reusable.
+- Choose the OpenCode plugin or a local OpenAI-compatible endpoint over ACP. ACP supports Linux, Windows, and macOS (`amd64` and `arm64`).
 
-```text
-Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio ──► agy acp ──► model
-   ▲                                       ▲                            │
-   │                                       └── POST /mcp ◄── relay ◄────┘  (tool calls)
-   └──── streamed tool_calls ──────────────┘
-```
-
-- One long-lived `agy acp` process shared by all conversations; only new messages are sent per turn.
-- The client's tools reach the model as MCP tools; agy's own built-in tools are declined by default.
-- Large tool results are folded to stay under agy's inline limit; the full text stays readable.
-- OpenCode's skill and MCP catalogs are shortened before they reach agy.
-- Streams send SSE keep-alives during long turns.
-
-> [!NOTE]
-> **ACP mode** (`AGY_PROXY_BACKEND=acp`, recommended) supports **Linux, Windows, and macOS** (`amd64` and `arm64`).
-> Legacy `print` mode relies on Linux `ss` for tool routing.
+Install: [OpenCode plugin](#quick-start-with-opencode) · [standalone bridge](#install-the-standalone-bridge)
 
 ## Quick start with OpenCode
 
-The provider may suspend Antigravity access for uses its terms forbid, and this project can't
-guarantee how the provider classifies this setup. Read [Scope and terms](#scope-and-terms)
-before using a personal subscription.
-
 Requirements:
 
-- OpenCode V2 (tested with 2.4.5) and `git` on `PATH`. OpenCode uses Git to install the plugin.
+- OpenCode V2 (tested with 2.4.5), `git` on `PATH`, and GitHub access for the `github:` install command. OpenCode uses Git to install the plugin.
 - The official [Antigravity CLI](https://antigravity.google/docs/install) (`agy`, tested with
   1.5.25), signed in, on `PATH`. When you're signed in, `agy usage` shows your quota.
 
@@ -86,83 +66,12 @@ What the plugin does:
   attestation showing that this repository's release workflow built it from a tag. The plugin
   doesn't check it; you can, with `gh attestation verify <file> --repo Meowty7/agy-acp-bridge`.
 - **Runs:** the bridge on `127.0.0.1` in ACP mode, with no environment variables to set, and
-  stops it when OpenCode exits.
+  stops its child process when the OpenCode server that launched it stops.
 - **Reuses:** a recognized bridge on `127.0.0.1:8789` after verifying its token; if verification
   fails, setup errors. If another program uses that port, the plugin starts on a free port by
-  default. An explicitly configured `port` is tried as-is and errors if occupied. See
+  default. An explicitly configured `port` is tried as-is and errors if another program occupies it. See
   [port and reuse behavior](docs/configuration.md#testing-lean-with-the-plugin).
 - **Leaves alone:** your default model and any existing `providers.antigravity` entry.
-
-To customize response style, set `AGY_PROXY_STYLE` before the bridge starts; empty or whitespace-only
-values are ignored. `AGY_PROXY_CAVEMAN=0` disables the style and takes precedence. These settings
-change response presentation only, not tool instructions. A plugin-managed bridge inherits
-OpenCode's environment; configure a reused bridge in the environment of the service that starts it.
-`AGY_PROXY_CAVEMAN=0` works in v0.3.1; `AGY_PROXY_STYLE` requires a build from current source.
-
-Builds from current source use lean ACP by default when `AGY_PROXY_ACP_BUILTINS=deny` (the default)
-and `AGY_PROXY_ACP_LEAN` is unset or empty. Lean starts `agy` with a minimal agent in a temporary
-directory, disabling customizations and native tools while keeping client instructions and MCP
-tools. Set `AGY_PROXY_ACP_LEAN=0` to force standard ACP, or `=1` to force lean. With
-`AGY_PROXY_ACP_BUILTINS=allow`, unset or empty `AGY_PROXY_ACP_LEAN` selects standard ACP
-automatically; forcing lean with `=1` in that configuration is an error. v0.3.1 packaged binaries
-do not include lean; it is available only in builds from current source. The standalone backend
-still defaults to `print`; the OpenCode plugin continues to select ACP.
-
-The v0.3.1 plugin launcher downloads the v0.3.1 bridge even if you install the plugin from source.
-To try lean, build the bridge with `go install ./cmd/agy-acp-bridge` from a checkout and set
-`AGY_ACP_BRIDGE_BIN` to its absolute path in the environment used to start the OpenCode server.
-An already-running server does not inherit variables set later in your shell. For a separate
-bridge, configure a free plugin `port` or ensure no bridge already exists; see the
-[plugin port example](docs/configuration.md#testing-lean-with-the-plugin). `opencode --standalone`
-alone does not prevent reuse of an existing bridge on the configured port (8789 by default).
-
-ACP lean remains the default with built-ins denied. Experimental TOON is off unless
-`AGY_PROXY_TOON_TOOLS` names, as exact comma-separated values, tools that return flat JSON tables,
-for example `AGY_PROXY_TOON_TOOLS=lookup_records` (fictional name); it applies to that tool's
-results for requests from any model, not per model. To use it with or without the plugin, build
-from source; v0.3.1 does not include it. See [configuration](docs/configuration.md#tool-results)
-and [experimental TOON benchmarks](docs/benchmarks.md#experimental-toon-tool-results); cache use
-varied across models.
-
-To uninstall, run `opencode plugin remove` with the same string you installed, for example
-`opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`. Then
-delete:
-
-- the downloaded binaries in `~/.cache/agy-acp-bridge/` (`%LOCALAPPDATA%\agy-acp-bridge\` on
-  Windows);
-- the bridge's working files in `~/.cache/agy-proxy/` (`%USERPROFILE%\.cache\agy-proxy\` on
-  Windows). `agy-proxy` is the internal name the bridge uses for its files and its
-  `AGY_PROXY_*` variables.
-
-The plugin's own bridge uses a temporary token and writes no token file. A
-`~/.config/agy-proxy/token` file exists only if you also ran the standalone bridge.
-
-## Performance
-
-OpenCode 2.4.5 with the bridge (clean profile, ACP lean, bridge compiled from
-`main`) vs. `agy` directly. Both used agy 1.5.25 and `gemini-4-neon-medium`,
-with the same prompts and repository snapshot.
-
-| Task | Setup | Wall time | Total tokens |
-| --- | --- | ---: | ---: |
-| Multi-file exploration | OpenCode + bridge (ACP lean) | 55.6 s | 99,285 |
-| Multi-file exploration | `agy` CLI | 64.1 s | 249,171 |
-| Short edit | OpenCode + bridge (ACP lean) | 22.8 s | 29,266 |
-| Short edit | `agy` CLI | 24.2 s | 43,300 |
-
-Each row is the median of three runs; all 12 runs passed every check. Total
-tokens include cache reads. See the [benchmark method, token breakdown, and
-run-to-run variation](docs/benchmarks.md#clean-profile-baseline). The
-[synthetic lean comparison](docs/benchmarks.md#lean-acp-mode) is a separate test.
-
-On Linux x86-64, the Go bridge itself used **about 10 MiB of RAM (RSS)** at
-idle after a short reply in a lean ACP build compiled from `35adfda`. See the
-[memory measurements](docs/benchmarks.md#memory-footprint) for the separate `agy acp`
-process, the comparison with the interactive CLI, and the optional OpenCode plugin.
-
-These benchmarks are reference measurements for the tested setup. Suggestions,
-corrections, and independent results are welcome in
-[GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues).
 
 ## Install the standalone bridge
 
@@ -176,6 +85,9 @@ signed in, must be on `PATH`.
 go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 ```
 
+The installed binary goes to `GOBIN` or `GOPATH/bin` (default `~/go/bin`); add that directory to
+`PATH` or invoke the binary by its full path.
+
 **npm, pnpm or Bun**, from the tarball attached to each GitHub release:
 
 ```sh
@@ -184,23 +96,27 @@ pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3
 bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
 ```
 
-To run it without a global install, pass the same URL to `npx`, `pnpm dlx`, or
-`bunx -p <url> agy-acp-bridge`, followed by the bridge's arguments.
+The launcher normally requires Node.js 18 or newer. To run without a global install, use `npx`
+or `pnpm dlx` with the tarball URL, or run Bun with
+`bunx --bun -p @meowty7/agy-acp-bridge@<url> agy-acp-bridge` (tested with the v0.3.1 tarball).
+The original `bunx -p <url> agy-acp-bridge` form also works.
 
 The package is a small launcher with no install scripts. On first run it downloads the
 binary for your OS and architecture from the same release, checks it against `SHA256SUMS`, and
 caches it under `~/.cache/agy-acp-bridge/<version>/` (or `%LOCALAPPDATA%\agy-acp-bridge\<version>\`
 on Windows). Details: [opencode/README.md](opencode/README.md).
 
-**Prebuilt binary**: download the binary for your platform (`linux`, `windows`, or `darwin`,
+**Prebuilt binary**: Downloading a prebuilt binary does not require Git. Get the binary for your platform (`linux`, `windows`, or `darwin`,
 `amd64` or `arm64`) and `SHA256SUMS` from the
 [releases page](https://github.com/Meowty7/agy-acp-bridge/releases), then verify its checksum.
 From v0.3.1, you can also confirm where it was built with
 `gh attestation verify <file> --repo Meowty7/agy-acp-bridge`.
+Run the downloaded filename directly (on Unix, use `chmod +x <filename>` and `./<filename>`;
+in PowerShell, use `.\<filename>.exe`), or put it on `PATH` as `agy-acp-bridge`.
 
 ## Standalone quick start
 
-The default backend is the legacy `print` mode, so set `AGY_PROXY_BACKEND=acp`.
+Standalone starts in legacy `print` mode unless you choose ACP; set `AGY_PROXY_BACKEND=acp` to use ACP.
 
 **Linux / macOS:**
 
@@ -218,6 +134,8 @@ The bridge listens on `127.0.0.1` and writes a local bearer token to
 `${XDG_CONFIG_HOME:-~/.config}/agy-proxy/token` (`%USERPROFILE%\.config\agy-proxy\token` on
 Windows) on first start. That token only protects the local
 HTTP API; it is not a provider credential.
+
+From another Linux/macOS terminal, send a smoke-test request:
 
 ```sh
 curl http://127.0.0.1:8789/v1/chat/completions \
@@ -275,8 +193,8 @@ supported. For example, this is the Neon entry within the provider:
 }
 ```
 
-Select `antigravity/gemini-4-neon#high` for high effort, for example. Without a variant,
-OpenCode sends the configured `modelID`, which uses medium effort. For other model families,
+Select `antigravity/gemini-4-neon#high` for high effort, for example. Without a selected
+variant, OpenCode uses the configured `modelID` (medium effort in this Neon example). For other model families,
 set `modelID` to an ID listed by `agy models` and list only the effort levels it offers.
 To make Neon the default, run `agy-acp-bridge opencode-config --set-default` and
 also merge the top-level `model` field into the chosen scope. The usual output
@@ -305,6 +223,99 @@ WantedBy=default.target
 `ExecStart` assumes `go install`; adjust the path if you installed another way. Make sure the
 service's `PATH` contains `agy`. Run one ACP bridge per agy profile: relay names
 share agy's on-disk namespace.
+
+## How it works
+
+With streaming ACP, OpenCode or another Chat Completions client receives `tool_calls`, applies its own permissions, runs approved tools, and returns results. `agy` handles model access and sign-in; the bridge's bearer token protects only the local HTTP API.
+
+```text
+Client ── POST /v1/chat/completions ──► bridge ── ACP over stdio ──► agy acp ──► model
+   ▲                                       ▲                            │
+   │                                       └── POST /mcp ◄── relay ◄────┘  (tool calls)
+   └──── streamed tool_calls ──────────────┘
+```
+
+- One long-lived `agy acp` process serves conversations; each conversation has its own ACP session, which sends only new messages per turn when reusable.
+- Client tools reach the model as MCP tools; agy's built-in tools are denied by default.
+- Large tool results are folded to stay under agy's inline limit while the full text remains readable.
+- OpenCode skill and MCP catalogs are shortened before they reach agy, and streams send SSE keep-alives during long turns.
+
+> [!NOTE]
+> **ACP mode** (`AGY_PROXY_BACKEND=acp`, recommended) supports Linux, Windows, and macOS (`amd64` and `arm64`). Legacy `print` mode relies on Linux `ss` for tool routing.
+
+To customize response style, set `AGY_PROXY_STYLE` before the bridge starts; empty or whitespace-only
+values are ignored. `AGY_PROXY_CAVEMAN=0` disables the style and takes precedence. These settings
+change response presentation only, not tool instructions. A plugin-managed bridge inherits
+OpenCode's environment; configure a reused bridge in the environment of the service that starts it.
+`AGY_PROXY_CAVEMAN=0` works in v0.3.1; `AGY_PROXY_STYLE` requires a build from current source.
+
+Builds from current source use lean ACP by default when `AGY_PROXY_ACP_BUILTINS=deny` (the default)
+and `AGY_PROXY_ACP_LEAN` is unset or empty. Lean starts `agy` with a minimal agent in a temporary
+directory, disabling customizations and native tools while keeping client instructions and MCP
+tools. Set `AGY_PROXY_ACP_LEAN=0` to force standard ACP, or `=1` to force lean. With
+`AGY_PROXY_ACP_BUILTINS=allow`, unset or empty `AGY_PROXY_ACP_LEAN` selects standard ACP
+automatically; forcing lean with `=1` in that configuration is an error. v0.3.1 packaged binaries
+do not include lean; it is available only in builds from current source. The standalone backend
+still defaults to `print`; the OpenCode plugin continues to select ACP.
+
+The v0.3.1 plugin launcher downloads the v0.3.1 bridge even if you install the plugin from source.
+To try lean, build the bridge with `go install ./cmd/agy-acp-bridge` from a checkout and set
+`AGY_ACP_BRIDGE_BIN` to its absolute path in the environment used to start the OpenCode server.
+An already-running server does not inherit variables set later in your shell. For a separate
+bridge, configure a free plugin `port` or ensure no bridge already exists; see the
+[plugin port example](docs/configuration.md#testing-lean-with-the-plugin). `opencode --standalone`
+alone does not prevent reuse of an existing bridge on the configured port (8789 by default).
+
+Experimental TOON is off unless `AGY_PROXY_TOON_TOOLS` lists exact comma-separated names of
+eligible client tools that return flat JSON tables, for example
+`AGY_PROXY_TOON_TOOLS=lookup_records` (fictional name). It applies only to those tools' results
+during live ACP requests, not the `print` backend, and is not per model. It requires source that
+includes TOON; v0.3.1 does not include it. See [configuration](docs/configuration.md#tool-results)
+and [experimental TOON benchmarks](docs/benchmarks.md#experimental-toon-tool-results); cache use
+varied across models.
+
+For a project-only install, remove the plugin entry from that project's `opencode.json`.
+To uninstall, run `opencode plugin remove` with the same string you installed, for example
+`opencode plugin remove "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"`. Then
+optionally remove the plugin's cached files, unless your standalone bridge uses them:
+
+- binaries under `${AGY_ACP_BRIDGE_CACHE:-${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge/}` (or
+  `%LOCALAPPDATA%\agy-acp-bridge\` on Windows);
+- working files under `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/` (or
+  `%USERPROFILE%\.cache\agy-proxy\` on Windows). See
+  [cache paths and options](docs/configuration.md#npm-launcher).
+
+The plugin's own bridge uses a temporary token and writes no token file. A
+`~/.config/agy-proxy/token` file exists only if you also ran the standalone bridge.
+
+## Performance
+
+OpenCode 2.4.5 with the bridge (clean profile, ACP lean, bridge compiled from
+`main`) vs. `agy` directly. Both used agy 1.5.25 and `gemini-4-neon-medium`,
+with the same prompts and repository snapshot.
+OpenCode used a manually configured provider without the plugin; the ACP bridge
+was already warm, so this comparison does not measure cold startup.
+
+| Task | Setup | Wall time | Total tokens |
+| --- | --- | ---: | ---: |
+| Multi-file exploration | OpenCode + bridge (ACP lean) | 55.6 s | 99,285 |
+| Multi-file exploration | `agy` CLI | 64.1 s | 249,171 |
+| Short edit | OpenCode + bridge (ACP lean) | 22.8 s | 29,266 |
+| Short edit | `agy` CLI | 24.2 s | 43,300 |
+
+Each row is the median of three runs; all 12 runs passed every check. Total
+tokens include cache reads. See the [benchmark method, token breakdown, and
+run-to-run variation](docs/benchmarks.md#clean-profile-baseline). The
+[synthetic lean comparison](docs/benchmarks.md#lean-acp-mode) is a separate test.
+
+On Linux x86-64, the Go bridge itself used **about 10 MiB of RAM (RSS)** at
+idle after a short reply in a lean ACP build compiled from `35adfda`. See the
+[memory measurements](docs/benchmarks.md#memory-footprint) for the separate `agy acp`
+process, the comparison with the interactive CLI, and the optional OpenCode plugin.
+
+These benchmarks are reference measurements for the tested setup. Suggestions,
+corrections, and independent results are welcome in
+[GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues).
 
 ## Documentation
 
