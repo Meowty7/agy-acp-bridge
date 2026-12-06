@@ -134,28 +134,27 @@ El puente que arranca el plugin usa un token temporal y no escribe ningún archi
 
 ## Rendimiento
 
-OpenCode con el puente (perfil limpio) frente a `agy` directamente. En ambos
-casos se usó agy 1.5.25 y `gemini-4-neon-medium`, con los mismos prompts y la
-misma versión del repositorio.
+OpenCode 2.4.5 con el puente (perfil limpio, ACP lean, puente compilado desde
+`main`) frente a `agy` directamente. En ambos casos se usó agy 1.5.25 y
+`gemini-4-neon-medium`, con los mismos prompts y la misma instantánea del repositorio.
 
 | Tarea | Configuración | Tiempo total | Tokens totales |
 | --- | --- | ---: | ---: |
-| Exploración de varios archivos | OpenCode + puente | 57,4 s | 180,1 mil |
-| Exploración de varios archivos | CLI `agy` | 72,8 s | 239,9 mil |
-| Edición corta | OpenCode + puente | 22,8 s | 68,3 mil |
-| Edición corta | CLI `agy` | 20,8 s | 43,9 mil |
+| Exploración de varios archivos | OpenCode + puente (ACP lean) | 55,6 s | 99 285 |
+| Exploración de varios archivos | CLI `agy` | 64,1 s | 249 171 |
+| Edición corta | OpenCode + puente (ACP lean) | 22,8 s | 29 266 |
+| Edición corta | CLI `agy` | 24,2 s | 43 300 |
 
-Cada fila muestra la mediana de tres ejecuciones. Ambas configuraciones pasaron
+Cada fila muestra la mediana de tres ejecuciones; las 12 ejecuciones pasaron
 todas las comprobaciones. Los tokens totales incluyen las lecturas de caché.
 Consulta la [metodología, el desglose de tokens y la variación entre
-ejecuciones](docs/benchmarks.md#clean-profile-baseline).
-Estos resultados de exploración y edición corta son anteriores a lean. Consulta la
-[comparación del modo ACP lean](docs/benchmarks.md#lean-acp-mode).
+ejecuciones](docs/benchmarks.md#clean-profile-baseline). La
+[comparación sintética de lean](docs/benchmarks.md#lean-acp-mode) es una prueba aparte.
 
-En Linux x86-64, el proceso del puente Go usó **unos 9 MiB de RAM (RSS)** en
-reposo tras una respuesta corta. Las [mediciones de memoria](docs/benchmarks.md#memory-footprint)
-incluyen el proceso separado `agy acp`, la comparación con la CLI interactiva
-y el plugin opcional de OpenCode.
+En Linux x86-64, el proceso del puente Go usó **unos 10 MiB de RAM (RSS)** en
+reposo tras una respuesta corta con ACP lean, compilado desde `35adfda`. Las
+[mediciones de memoria](docs/benchmarks.md#memory-footprint) incluyen el proceso
+separado `agy acp`, la comparación con la CLI interactiva y el plugin opcional de OpenCode.
 
 Estos benchmarks son mediciones de referencia para la configuración probada.
 Puedes compartir sugerencias, correcciones y resultados propios en

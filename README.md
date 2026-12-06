@@ -131,25 +131,26 @@ The plugin's own bridge uses a temporary token and writes no token file. A
 
 ## Performance
 
-OpenCode with the bridge (clean profile) vs. `agy` directly. Both used agy 1.5.25
-and `gemini-4-neon-medium`, with the same prompts and repository snapshot.
+OpenCode 2.4.5 with the bridge (clean profile, ACP lean, bridge compiled from
+`main`) vs. `agy` directly. Both used agy 1.5.25 and `gemini-4-neon-medium`,
+with the same prompts and repository snapshot.
 
 | Task | Setup | Wall time | Total tokens |
 | --- | --- | ---: | ---: |
-| Multi-file exploration | OpenCode + bridge | 57.4 s | 180.1k |
-| Multi-file exploration | `agy` CLI | 72.8 s | 239.9k |
-| Short edit | OpenCode + bridge | 22.8 s | 68.3k |
-| Short edit | `agy` CLI | 20.8 s | 43.9k |
+| Multi-file exploration | OpenCode + bridge (ACP lean) | 55.6 s | 99,285 |
+| Multi-file exploration | `agy` CLI | 64.1 s | 249,171 |
+| Short edit | OpenCode + bridge (ACP lean) | 22.8 s | 29,266 |
+| Short edit | `agy` CLI | 24.2 s | 43,300 |
 
-Each row is the median of three runs. Both setups passed every check. Total
+Each row is the median of three runs; all 12 runs passed every check. Total
 tokens include cache reads. See the [benchmark method, token breakdown, and
-run-to-run variation](docs/benchmarks.md#clean-profile-baseline).
-These exploration and short-edit results predate lean. See the [lean ACP mode comparison](docs/benchmarks.md#lean-acp-mode).
+run-to-run variation](docs/benchmarks.md#clean-profile-baseline). The
+[synthetic lean comparison](docs/benchmarks.md#lean-acp-mode) is a separate test.
 
-On Linux x86-64, the Go bridge itself used **about 9 MiB of RAM (RSS)** at
-idle after a short reply. See the [memory measurements](docs/benchmarks.md#memory-footprint)
-for the separate `agy acp` process, the comparison with the interactive CLI,
-and the optional OpenCode plugin.
+On Linux x86-64, the Go bridge itself used **about 10 MiB of RAM (RSS)** at
+idle after a short reply in a lean ACP build compiled from `35adfda`. See the
+[memory measurements](docs/benchmarks.md#memory-footprint) for the separate `agy acp`
+process, the comparison with the interactive CLI, and the optional OpenCode plugin.
 
 These benchmarks are reference measurements for the tested setup. Suggestions,
 corrections, and independent results are welcome in

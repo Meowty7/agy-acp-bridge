@@ -5,6 +5,61 @@ corrections, and independent results are welcome in
 [GitHub Issues](https://github.com/Meowty7/agy-acp-bridge/issues). If you share
 results, include your platform, software versions, and how you ran the test.
 
+## Clean-profile baseline
+
+This comparison measures OpenCode 2.4.5 + the bridge in ACP lean mode against
+the `agy` CLI directly, on Linux x86-64 with agy 1.5.25 and
+`gemini-4-neon-medium`. The bridge was compiled from `main` at `35adfda`; OpenCode ran with
+`--standalone` and a manually configured provider. No project plugins or skills
+or external MCP servers were configured. Each client execution used fresh HOME
+and XDG directories. The same private repository snapshot, prompts, and tasks
+were used in both arms: read-only exploration, then a two-file edit and test.
+
+We alternated arms over three rounds per task. The bridge's ACP service was
+prewarmed and isolated; direct CLI runs restarted `agy` each time. Timing
+includes client startup, model calls, and tools, but excludes initial bridge or
+agy ACP startup and external checks. For the bridge, counts come from agy's
+completed-turn usage log; for the CLI, they come from its direct JSON usage
+fields. Total tokens are uncached input + cache reads + output, summed per run
+before taking the median; component medians need not sum to the total median.
+HTTP `usage`/context occupancy is not used, and these token counts are not quota
+measurements. All checks passed in 12/12 executions.
+
+| Task | Setup | Wall time, median [range] | Input, uncached, median | Cache reads, median | Output, median | Total tokens, median [range] | Model calls, median | Checks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Exploration | OpenCode + bridge (ACP lean) | 55.554 s [47.027, 59.323] | 30,405 | 63,769 | 4,367 | 99,285 [90,651, 135,585] | 5 | 7/7 ×3 |
+| Exploration | `agy` CLI | 64.115 s [62.046, 65.034] | 40,965 | 203,504 | 4,702 | 249,171 [211,264, 266,574] | 9 | 7/7 ×3 |
+| Short edit | OpenCode + bridge (ACP lean) | 22.789 s [19.254, 25.323] | 13,533 | 14,535 | 1,198 | 29,266 [29,049, 36,705] | 4 | 4/4 ×3 |
+| Short edit | `agy` CLI | 24.224 s [20.329, 24.597] | 17,365 | 25,008 | 975 | 43,300 [43,209, 43,473] | 4 | 4/4 ×3 |
+
+Against the CLI in this test, OpenCode + bridge used 60% fewer tokens in
+exploration and 32% fewer in editing. Exploration's median time was 13% lower
+and the observed ranges did not overlap; editing times overlapped. These are
+results for this setup, not a general performance guarantee.
+
+## Earlier clean-profile results (standard ACP)
+
+These earlier results cover the same exploration and short-edit tasks, but a
+different cohort and isolation setup: they predate lean, the bridge process was
+shared, and the CLI used its usual profile. The older profile and bridge reuse
+mean inter-campaign differences cannot be attributed to lean alone.
+
+Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using
+`gemini-4-neon-medium`. OpenCode used a fresh home and XDG directories; only the
+bridge provider was configured. The bridge reused a running `agy acp` process,
+while the CLI started a new process for each run. Each row is the median of
+three alternating runs; ranges are shown where recorded.
+
+| Task | Setup | Wall time | Model calls | Input, uncached | Cache reads | Output | Total tokens | Checks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Exploration | OpenCode + bridge | 57.4 s (47.2–61.3) | 6 | 41.0k | 134.8k | 4.0k | 180.1k | 7/7 ×3 |
+| Exploration | `agy` CLI | 72.8 s (57.8–75.8) | 10 | 42.1k | 192.9k | 4.9k | 239.9k | 7/7 ×3 |
+| Short edit | OpenCode + bridge | 22.8 s (20.4–22.9) | 4 | 23.4k | 43.6k | 1.3k | 68.3k | 4/4 ×3 |
+| Short edit | `agy` CLI | 20.8 s (18.2–20.8) | 4 | 10.2k | 32.5k | 1.1k | 43.9k | 4/4 ×3 |
+
+The exploration time ranges overlapped; the CLI used 36% fewer tokens on the
+short edit, whose time ranges also overlapped.
+
 ## Lean ACP mode
 
 We compared the same bridge binary, built from `baed0fc`, on Linux x86-64 with
@@ -30,10 +85,11 @@ The table shows medians across the three rounds; values in parentheses are range
 | Standard | 78,422 (78,244–78,519) | 24,256 | 53,642 | 504 | 22.22 s (18.09–23.38) |
 | Lean | 30,272 (29,995–30,329) | 14,557 | 15,258 | 457 | 17.07 s (16.96–19.41) |
 
-Lean processed 61% fewer tokens and used 40% less uncached input. The time
-ranges overlap, so a short task is not a promise of faster execution. Wall time
-is the sum of three CLI calls, including agy's lazy startup, and excludes the
-initial OpenCode server startup.
+This synthetic standard-versus-lean comparison is separate from the
+OpenCode-versus-CLI baseline above. Lean processed 61% fewer tokens and used
+40% less uncached input. The time ranges overlap, so a short task is not a
+promise of faster execution. Wall time is the sum of three CLI calls, including
+agy's lazy startup, and excludes the initial OpenCode server startup.
 
 We grouped agy's raw session/prompt usage by the task's ACP session and excluded
 auxiliary calls, including title generation. These figures are not account
@@ -41,51 +97,12 @@ quota. Median components may not sum to the median total. In current source,
 lean is the default when `AGY_PROXY_ACP_BUILTINS=deny`; it does not support
 `AGY_PROXY_ACP_BUILTINS=allow`.
 
-## Clean-profile baseline
-
-These exploration and short-edit measurements predate lean; they do not describe
-the lean ACP default.
-
-Measured with OpenCode 2.4.5 and agy 1.5.25 in both arms, using
-`gemini-4-neon-medium`. The OpenCode side ran standalone with a fresh home and
-XDG directories for each run. Only the bridge provider was configured. We used
-the same prompts and the same repository snapshot in both arms, with project
-skills, MCP configuration, plugins, and extra instruction files removed.
-
-A local request capture verified that OpenCode supplied two built-in skills,
-zero external MCP servers, and 12 built-in tool schemas. The bridge reused a
-running `agy acp` process; the CLI started a new process for each run. Wall time
-includes client startup, model calls, and tool execution. Each row is the median
-of three runs, alternating arms within each task.
-
-| Task | Setup | Wall time | Model calls | Input, uncached | Cache reads | Output | Total tokens | Checks |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Exploration | OpenCode + bridge | 57.4 s | 6 | 41.0k | 134.8k | 4.0k | 180.1k | 7/7 ×3 |
-| Exploration | `agy` CLI | 72.8 s | 10 | 42.1k | 192.9k | 4.9k | 239.9k | 7/7 ×3 |
-| Short edit | OpenCode + bridge | 22.8 s | 4 | 23.4k | 43.6k | 1.3k | 68.3k | 4/4 ×3 |
-| Short edit | `agy` CLI | 20.8 s | 4 | 10.2k | 32.5k | 1.1k | 43.9k | 4/4 ×3 |
-
-The exploration medians favored the bridge by 21% in time and 25% in tokens,
-mostly from fewer reads of cached tokens. The time ranges overlap (47.2–61.3 s
-versus 57.8–75.8 s). The CLI used 36% fewer tokens on the short edit; its times
-also overlap with the bridge (18.2–20.8 s versus 20.4–22.9 s).
-
-### How tokens were counted
-
-For the bridge we used agy's completed-turn usage log; for the CLI we used its
-JSON usage fields. Total tokens are the median of each run's uncached input,
-cache reads, and output added together. The median total can differ from the
-sum of the component medians. The bridge's HTTP `usage` reports current context
-occupancy and estimates the cached share. It is not used for these totals.
-Neither context size nor recorded tokens measures account quota.
-
 ## Memory footprint
 
-This separate test used the v0.3.0 Linux x86-64 bridge binary and agy 1.5.25
-on the same machine. Both `agy` in a terminal and the bridge with `agy acp`
-answered the same short prompt using `gemini-4-neon-medium`, with no tool
-calls. The terminal emulator and the HTTP client were outside the measured
-process trees. The bridge arm did not run OpenCode.
+This separate Linux x86-64 test used the bridge built from `35adfda` (lean by
+default), agy 1.5.25, and `gemini-4-neon-medium`. The interactive `agy` CLI and
+the isolated ACP bridge answered the same short prompt, with no tool calls.
+Only each command's process tree was measured; there was no OpenCode.
 
 We sampled `/proc/<pid>/smaps_rollup` for each process and its descendants
 about every 250 ms. PSS (proportional set size) divides shared memory among
@@ -95,30 +112,47 @@ window was 4 to 9 seconds after the reply.
 
 | Setup | `agy` idle RSS | Go bridge idle RSS | Tree idle PSS | Tree sampled peak PSS |
 | --- | ---: | ---: | ---: | ---: |
+| `agy` interactive | 297.2 MiB | n/a | 231.0 MiB | 266.2 MiB |
+| Go bridge + lean `agy acp` | 259.9 MiB | 10.4 MiB | 200.9 MiB | 200.9 MiB |
+
+Values are medians from three runs per setup. Idle tree PSS ranged from 159.3
+to 231.9 MiB for `agy` interactive and from 200.9 to
+220.4 MiB for the bridge with lean `agy acp`. The Go bridge's idle RSS ranged
+from 10.2 to 10.5 MiB. The PSS ranges overlap, so this test does not establish a
+general memory saving.
+
+The earlier v0.3.0 test used standard ACP and measured:
+
+| Setup | `agy` idle RSS | Go bridge idle RSS | Tree idle PSS | Tree sampled peak PSS |
+| --- | ---: | ---: | ---: | ---: |
 | `agy` interactive | 301.3 MiB | n/a | 288.4 MiB | 349.8 MiB |
 | Go bridge + `agy acp` | 258.9 MiB | 8.4 MiB | 254.5 MiB | 254.5 MiB |
 
-Values are medians from three runs per setup. Idle tree PSS ranged from
-287.5 to 291.0 MiB for `agy` interactive and from 253.3 to 262.9 MiB for
-the bridge with `agy acp`. The Go bridge's idle RSS ranged from 8.4 to
-8.6 MiB.
+Its idle PSS ranges were 287.5–291.0 MiB (`agy` interactive) and 253.3–262.9 MiB
+(bridge + `agy acp`); Go bridge RSS ranged 8.4–8.6 MiB. PSS depends on the
+environment, so inter-campaign differences should not be attributed to lean alone.
 
-The plugin measurement used OpenCode 2.4.5 in a separate test: load the
-model catalog in a fresh server profile with and without the plugin, then
-sample in the same idle window. The plugin runs inside OpenCode and starts
-a separate Go bridge. This test makes no model requests, so it does not
-start `agy acp`.
+The OpenCode startup/catalog test used OpenCode 2.4.5 in a fresh profile, with
+and without the plugin. With the plugin, it used the checkout and bridge built
+from `35adfda`. The catalog showed eight Antigravity models with the plugin and
+none without it. No model requests were made, so `agy acp` did not start.
+Configurations were run three times each, in alternating order.
 
 | OpenCode setup | OpenCode process idle PSS | Go bridge idle RSS | Tree idle PSS |
 | --- | ---: | ---: | ---: |
-| Without the plugin | 246.5 MiB | n/a | 246.5 MiB |
-| With the plugin and managed bridge | 327.8 MiB | 7.8 MiB | 335.7 MiB |
+| Without the plugin | 344.4 MiB | n/a | 344.4 MiB |
+| With the plugin and managed bridge | 346.8 MiB | 9.8 MiB | 354.9 MiB |
 
-These are medians of three runs per setup. The total difference varied from
-12.3 to 89.2 MiB across paired runs. The managed bridge stayed between
-7.8 and 8.0 MiB RSS; most of the variation came from the OpenCode process.
-The comparison measures the whole setup and does not isolate the plugin's
-JavaScript heap. A full TypeScript port of the bridge was not tested.
+These are medians of three runs per setup. The paired tree PSS difference
+ranged from 7.2 to 82.5 MiB. The managed bridge stayed between 9.8 and
+10.1 MiB RSS; most variation came from the OpenCode process. This measures the
+whole setup, does not isolate the plugin's JavaScript heap, and did not test a
+full TypeScript port of the bridge.
+
+For reference, the earlier OpenCode 2.4.5 measurement reported tree idle PSS of
+246.5 MiB without the plugin and 335.7 MiB with it (Go bridge RSS 7.8 MiB).
+These are separate measurements and should not be compared as a version-to-version
+change without accounting for their different environments.
 
 ## Historical method
 
@@ -143,7 +177,7 @@ files), in alternating order (A B B A A B …). Answers were checked against kno
 Tokens are input + cached input + output, summed per run (for A from the bridge's usage log, for B
 from the CLI's JSON). The tables show the median of three runs per cell.
 
-## Results
+## Results (historical campaign)
 
 | Task | Setup | Time | Tokens | Model calls | Score |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -184,7 +218,7 @@ A smoke test asked the model to read three files in one step. It did, in one mod
 apart), so the three reads reached the client one by one. The saving comes from fewer model calls,
 not from parallel tool execution.
 
-## What the historical results suggest
+## Historical recommendation (limited to that campaign)
 
 | Situation | Choice | Basis |
 | --- | --- | --- |
