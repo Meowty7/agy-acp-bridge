@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,17 +29,14 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test -race ./...
-      - name: cross-compile windows and macos
-        run: |
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
-          GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
-          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
-          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/agy-acp-bridge
+      - name: release assets (all platforms, checked tarball)
+        run: scripts/release-assets.sh 0.0.0-ci "$RUNNER_TEMP/dist"
       - name: npm launcher
         run: node --test opencode/test/launcher.test.js
 
   macos-acp:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:

@@ -17,8 +17,12 @@ import (
 
 var (
 	brainDir  = envStr("AGY_PROXY_BRAIN_DIR", filepath.Join(homeDir(), ".gemini", "antigravity-cli", "brain"))
-	spillMax  = envNum("AGY_PROXY_SPILL_READ_MAX", 8000)
+	spillMax  = spillBudget(envNum("AGY_PROXY_SPILL_READ_MAX", 8000))
 	spillPath = regexp.MustCompile(`^([^/]+)/\.system_generated/steps/\d+/output\.txt$`)
+	// spillShape also matches other spellings, which name the same file on
+	// case-insensitive filesystems; it is only used to refuse reads.
+	spillShape  = regexp.MustCompile(`(?i)^([^/]+)/\.system_generated/steps/\d+/output\.txt$`)
+	spillDenied = "No saved output for this session at that path."
 )
 
 // realpath resolves like Node's realpathSync: `..` is collapsed lexically, then symlinks.
@@ -52,6 +56,23 @@ func fileURLToPath(raw string) (string, error) {
 	return u.Path, nil
 }
 
+// spillBudget turns AGY_PROXY_SPILL_READ_MAX into a whole byte count large enough for a
+// line plus its trailer; anything else falls back to the default.
+func spillBudget(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 256 {
+		return 8000
+	}
+	return math.Floor(v)
+}
+
+// sameOwner compares session directory names the way the filesystem does.
+func sameOwner(dir, owner string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(dir, owner)
+	}
+	return dir == owner
+}
+
 // within reports whether p lies under dir by its path alone, without touching the disk.
 // On Windows filepath.Rel compares case-insensitively.
 func within(dir, p string) bool {
@@ -60,42 +81,61 @@ func within(dir, p string) bool {
 }
 
 // spillRead answers a read of a saved-output file, or reports false so the call is bridged.
-// With an owner (the ACP session), another session's saved output is refused locally.
-func spillRead(args any, owner string) (string, bool) {
+// With an owner (the ACP session), another session's saved output is refused locally, with
+// isErr set so the client sees a failed read.
+func spillRead(args any, owner string) (text string, handled, isErr bool) {
 	raw, ok := get(args, "path").(string)
 	if !ok || raw == "" {
-		return "", false
+		return "", false, false
 	}
 	p := raw
 	if strings.HasPrefix(raw, "file://") {
 		var err error
 		if p, err = fileURLToPath(raw); err != nil {
-			return "", false
+			return "", false, false
 		}
+	}
+	brainAbs, err := filepath.Abs(brainDir)
+	if err != nil {
+		return "", false, false
 	}
 	brain, err := realpath(brainDir)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	// Decide by the path first: resolving an arbitrary tool-supplied path could reach a
 	// network share on Windows before it is rejected.
-	if p, err = filepath.Abs(p); err != nil || !(within(brainDir, p) || within(brain, p)) {
-		return "", false
+	if p, err = filepath.Abs(p); err != nil {
+		return "", false, false
+	}
+	var lexical string
+	switch {
+	case within(brainAbs, p):
+		lexical, _ = filepath.Rel(brainAbs, p)
+	case within(brain, p):
+		lexical, _ = filepath.Rel(brain, p)
+	default:
+		return "", false, false
+	}
+	// Refuse another session's saved output before touching the disk, so a file that does
+	// not exist yet, or a differently cased spelling of one, is not passed to the client.
+	if m := spillShape.FindStringSubmatch(filepath.ToSlash(lexical)); owner != "" && m != nil && !sameOwner(m[1], owner) {
+		return spillDenied, true, true
 	}
 	real, err := realpath(p)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	rel, err := filepath.Rel(brain, real)
 	if err != nil || !filepath.IsLocal(rel) || !spillPath.MatchString(filepath.ToSlash(rel)) {
-		return "", false
+		return "", false, false
 	}
-	if owner != "" && spillPath.FindStringSubmatch(filepath.ToSlash(rel))[1] != owner {
-		return "No saved output for this session at that path.", true
+	if owner != "" && !sameOwner(spillPath.FindStringSubmatch(filepath.ToSlash(rel))[1], owner) {
+		return spillDenied, true, true
 	}
 	data, err := os.ReadFile(real)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	budget := spillMax
 	if acpMode && resultCap > 0 {
@@ -109,7 +149,7 @@ func spillRead(args any, owner string) (string, bool) {
 	startF := math.Max(1, orDefault(math.Trunc(jsNumber(get(args, "offset"))), 1))
 	limit := math.Max(1, orDefault(math.Trunc(jsNumber(get(args, "limit"))), 2000))
 	if total == 0 || startF > float64(total) {
-		return fmt.Sprintf("[no lines at offset %s; the file has %d lines]", jsNum(startF), total), true
+		return fmt.Sprintf("[no lines at offset %s; the file has %d lines]", jsNum(startF), total), true, false
 	}
 	start := int(startF)
 	trailer := func(first, last int, note string) string {
@@ -145,9 +185,9 @@ func spillRead(args any, owner string) (string, bool) {
 				}
 			}
 		}
-		return utf8Lossy(buf[:cut]) + "\n" + t, true
+		return utf8Lossy(buf[:cut]) + "\n" + t, true, false
 	}
-	return body.String() + trailer(start, last, ""), true
+	return body.String() + trailer(start, last, ""), true, false
 }
 
 // orDefault is `f || def`.

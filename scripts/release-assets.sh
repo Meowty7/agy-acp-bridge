@@ -24,13 +24,14 @@ pkg=$(mktemp -d)
 trap 'rm -rf "$pkg"' EXIT
 cp -R "$root/opencode/bin" "$root/opencode/plugin" "$root/opencode/package.json" "$pkg/"
 cp "$root/opencode/README.md" "$root/opencode/LICENSE" "$pkg/"
-(cd "$pkg" && npm pkg set version="$version" >/dev/null && npm pack --silent --pack-destination "$out" >/dev/null)
+packed=$(cd "$pkg" && npm pkg set version="$version" >/dev/null && npm pack --silent --pack-destination "$out")
 
 # Check the tarball that ships, not the checkout the tests ran against.
 tarball="$out/meowty7-agy-acp-bridge-$version.tgz"
+[ "$out/$packed" = "$tarball" ] || { echo "release-assets: npm pack wrote $packed, expected $(basename "$tarball")" >&2; exit 1; }
 listing=$(tar tzf "$tarball")
 for f in package/package.json package/bin/agy-acp-bridge.js package/plugin/index.mjs package/README.md package/LICENSE; do
-	printf '%s\n' "$listing" | grep -qx "$f" || { echo "release-assets: $f missing from $tarball" >&2; exit 1; }
+	printf '%s\n' "$listing" | grep -Fqx "$f" || { echo "release-assets: $f missing from $tarball" >&2; exit 1; }
 done
 [ "$(tar xOzf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')" = "$version" ] ||
 	{ echo "release-assets: tarball version is not $version" >&2; exit 1; }

@@ -85,6 +85,8 @@ async function main() {
     if (signal) {
       // Without the forwarders the signal takes its default action and ends this process.
       for (const sig of sigs) process.removeListener(sig, forward);
+      // Node ignores some signals (SIGPIPE), so fail with the shell's 128 + n if it survives.
+      process.exitCode = 128 + (os.constants.signals[signal] ?? 0);
       process.kill(process.pid, signal);
     } else process.exit(code ?? 1);
   });

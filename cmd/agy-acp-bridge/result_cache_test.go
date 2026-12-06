@@ -174,3 +174,21 @@ func TestResultDirIsMatchedByPathOnly(t *testing.T) {
 		t.Fatalf("by path: %v, via link: %v", isResultDir(resultDir), isResultDir(link))
 	}
 }
+
+// When the configured cache path runs through a symlink, a read that names the
+// resolved directory is still the cache. Only the trusted configured path is resolved.
+func TestResultDirMatchesTheResolvedConfiguredPath(t *testing.T) {
+	isolatedResults(t)
+	real := filepath.Join(t.TempDir(), "real")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	resultDir = link
+	if !isResultDir(link) || !isResultDir(real) {
+		t.Fatalf("configured: %v, resolved: %v", isResultDir(link), isResultDir(real))
+	}
+}

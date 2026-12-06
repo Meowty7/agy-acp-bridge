@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/hex"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,7 @@ func TestSpillRead(t *testing.T) {
 
 	for _, c := range exp.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			got, ok := spillRead(mustParse(t, fill(c.Args)), "")
+			got, ok, _ := spillRead(mustParse(t, fill(c.Args)), "")
 			switch {
 			case c.Want == nil && ok:
 				t.Errorf("answered locally with %q; the call must be bridged", got)
@@ -78,7 +79,7 @@ func TestSpillReadWithSymlinkedBrainDir(t *testing.T) {
 	defer func() { brainDir = saved }()
 	brainDir = link
 	for _, p := range []string{file, filepath.Join(link, "c", ".system_generated", "steps", "1", "output.txt")} {
-		if got, ok := spillRead(mustParse(t, `{"path":"`+p+`"}`), ""); !ok || got != "1: one\n[lines 1-1 of 1]" {
+		if got, ok, _ := spillRead(mustParse(t, `{"path":"`+p+`"}`), ""); !ok || got != "1: one\n[lines 1-1 of 1]" {
 			t.Errorf("%s: %q %v", p, got, ok)
 		}
 	}
@@ -95,7 +96,7 @@ func TestExistingBrainReadUsesACPResultCap(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Repeat("word\n", 400)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if page, ok := spillRead(obj{{"path", p}}, ""); !ok || len(page) > resultCap || !strings.Contains(page, "continue at offset") {
+	if page, ok, _ := spillRead(obj{{"path", p}}, ""); !ok || len(page) > resultCap || !strings.Contains(page, "continue at offset") {
 		t.Fatal(page)
 	}
 }
@@ -114,10 +115,10 @@ func TestSpillReadChecksPathBeforeResolvingIt(t *testing.T) {
 	if err := os.Symlink(file, link); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := spillRead(obj{{"path", link}}, "s"); ok {
+	if got, ok, _ := spillRead(obj{{"path", link}}, "s"); ok {
 		t.Fatalf("link outside the brain dir answered locally: %q", got)
 	}
-	if got, ok := spillRead(obj{{"path", file}}, "s"); !ok || !strings.HasPrefix(got, "1: one") {
+	if got, ok, _ := spillRead(obj{{"path", file}}, "s"); !ok || !strings.HasPrefix(got, "1: one") {
 		t.Fatalf("own spill: %q %v", got, ok)
 	}
 }
@@ -131,11 +132,58 @@ func TestSpillReadIsScopedToItsSession(t *testing.T) {
 	file := filepath.Join(brainDir, "owner", ".system_generated", "steps", "1", "output.txt")
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	os.WriteFile(file, []byte("secret\n"), 0o600)
-	got, ok := spillRead(obj{{"path", file}}, "other")
+	got, ok, _ := spillRead(obj{{"path", file}}, "other")
 	if !ok || strings.Contains(got, "secret") {
 		t.Fatalf("cross-session read: %q %v", got, ok)
 	}
-	if got, ok := spillRead(obj{{"path", file}}, "owner"); !ok || !strings.Contains(got, "secret") {
+	if got, ok, _ := spillRead(obj{{"path", file}}, "owner"); !ok || !strings.Contains(got, "secret") {
 		t.Fatalf("owner read: %q %v", got, ok)
+	}
+}
+
+// Another session's saved output is refused by its path alone: before anything is
+// resolved, even when the file does not exist yet, and with the reply marked an error.
+func TestSpillReadRefusesForeignSessionsByPath(t *testing.T) {
+	saved := brainDir
+	defer func() { brainDir = saved }()
+	brainDir = t.TempDir()
+	missing := filepath.Join(brainDir, "other", ".system_generated", "steps", "7", "output.txt")
+	upper := filepath.Join(brainDir, "other", ".system_generated", "steps", "7", "OUTPUT.TXT")
+	for _, p := range []string{missing, upper} {
+		got, ok, isErr := spillRead(obj{{"path", p}}, "owner")
+		if !ok || !isErr || !strings.Contains(got, "No saved output") {
+			t.Errorf("%s: %q handled=%v isErr=%v", filepath.Base(p), got, ok, isErr)
+		}
+	}
+	own := filepath.Join(brainDir, "owner", ".system_generated", "steps", "1", "output.txt")
+	os.MkdirAll(filepath.Dir(own), 0o700)
+	os.WriteFile(own, []byte("mine\n"), 0o600)
+	if got, ok, isErr := spillRead(obj{{"path", own}}, "owner"); !ok || isErr || !strings.Contains(got, "mine") {
+		t.Errorf("own read: %q handled=%v isErr=%v", got, ok, isErr)
+	}
+}
+
+// A relative brain dir (AGY_PROXY_BRAIN_DIR=./brain) still matches absolute paths.
+func TestSpillReadWithRelativeBrainDir(t *testing.T) {
+	saved := brainDir
+	defer func() { brainDir = saved }()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	brainDir = "brain"
+	file := filepath.Join(dir, "brain", "s", ".system_generated", "steps", "1", "output.txt")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("rel\n"), 0o600)
+	if got, ok, _ := spillRead(obj{{"path", file}}, "s"); !ok || !strings.Contains(got, "rel") {
+		t.Errorf("%q handled=%v", got, ok)
+	}
+}
+
+// AGY_PROXY_SPILL_READ_MAX must be a usable whole byte count: NaN, infinite, fractional,
+// and too-small values would defeat the cap or leave saved output unreadable.
+func TestSpillBudgetIsValidated(t *testing.T) {
+	for in, want := range map[float64]float64{math.NaN(): 8000, math.Inf(1): 8000, 100: 8000, 1000.7: 1000, 8000: 8000} {
+		if got := spillBudget(in); got != want {
+			t.Errorf("spillBudget(%v) = %v, want %v", in, got, want)
+		}
 	}
 }

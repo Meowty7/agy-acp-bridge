@@ -519,13 +519,13 @@ func callTool(w http.ResponseWriter, r *http.Request, run *run, params, rpcID an
 			reply(obj{{"content", []any{obj{{"type", "text"}, {"text", text}}}}})
 			return
 		}
-		if text, ok := spillRead(args, owner); ok {
+		if text, ok, isErr := spillRead(args, owner); ok {
 			run.alive() // a local read is activity the idle timer must see
 			if run.acp {
 				logf("acp %s: saved-output read answered locally", jsSlice(run.asess.id, 8))
 			}
 			mu.Unlock()
-			reply(obj{{"content", []any{obj{{"type", "text"}, {"text", text}}}}, {"isError", false}})
+			reply(obj{{"content", []any{obj{{"type", "text"}, {"text", text}}}}, {"isError", isErr}})
 			return
 		}
 	}

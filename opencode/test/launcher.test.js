@@ -128,3 +128,21 @@ test("a custom cache directory keeps one subdirectory per version", async () => 
     fs.rmSync(cache, { recursive: true, force: true });
   }
 });
+
+test("a bridge killed by SIGPIPE, which Node ignores, still makes the launcher fail", { skip: process.platform === "win32" }, async () => {
+  const piped = "#!/bin/sh\nkill -PIPE $$\n";
+  const asset = assetName(process.platform, process.arch);
+  const sum = crypto.createHash("sha256").update(piped).digest("hex");
+  const { server, base } = await serve({ [`/${asset}`]: piped, "/SHA256SUMS": `${sum}  ${asset}\n` });
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "agy-launcher-"));
+  try {
+    const child = spawn(process.execPath, [launcher], {
+      env: { ...process.env, AGY_ACP_BRIDGE_DOWNLOAD_BASE: base, AGY_ACP_BRIDGE_CACHE: cache, AGY_ACP_BRIDGE_BIN: "" },
+    });
+    const [code, signal] = await new Promise((resolve) => child.on("exit", (c, s) => resolve([c, s])));
+    assert.ok(signal === "SIGPIPE" || code === 128 + os.constants.signals.SIGPIPE, `code ${code}, signal ${signal}`);
+  } finally {
+    server.close();
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});

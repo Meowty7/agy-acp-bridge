@@ -43,28 +43,42 @@ async function isBridge(baseURL) {
   }
 }
 
+// A failed request or an unexpected answer means "not verified"; callers report it.
 async function verifyBridge(baseURL, apiKey) {
-  const challenge = crypto.randomBytes(32).toString("hex");
-  const res = await fetch(`${baseURL}/health`, {
-    headers: { "X-Agy-Bridge-Challenge": challenge },
-    redirect: "error",
-    signal: AbortSignal.timeout(3000),
-  });
-  const { proof } = await res.json();
-  const expected = crypto.createHmac("sha256", apiKey).update(`agy-acp-bridge/health/v1:${challenge}`).digest();
-  return res.ok && typeof proof === "string" && /^[0-9a-f]{64}$/.test(proof)
-    && crypto.timingSafeEqual(Buffer.from(proof, "hex"), expected);
+  try {
+    const challenge = crypto.randomBytes(32).toString("hex");
+    const res = await fetch(`${baseURL}/health`, {
+      headers: { "X-Agy-Bridge-Challenge": challenge },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+    const proof = (await res.json())?.proof;
+    const expected = crypto.createHmac("sha256", apiKey).update(`agy-acp-bridge/health/v1:${challenge}`).digest();
+    return res.ok && typeof proof === "string" && /^[0-9a-f]{64}$/.test(proof)
+      && crypto.timingSafeEqual(Buffer.from(proof, "hex"), expected);
+  } catch {
+    return false;
+  }
+}
+
+function readToken(tokenFile) {
+  try {
+    return fs.readFileSync(tokenFile, "utf8").trim();
+  } catch (err) {
+    if (err.code === "ENOENT") return "";
+    throw new Error(`agy-acp-bridge: cannot read the token file ${tokenFile}: ${err.message}`);
+  }
 }
 
 // The bridge logs to stderr for as long as it runs. Keep draining it, holding only the
 // last few lines so a failed start can explain itself.
-function stderrTail(child, max = 2000) {
+function stderrTail(child, secret, max = 2000) {
   let tail = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => {
     tail = (tail + chunk).slice(-max);
   });
-  return () => tail.trim();
+  return () => tail.split(secret).join("[token]").trim();
 }
 
 async function waitForPort(child, tail) {
@@ -100,7 +114,7 @@ async function stopBridge(child) {
   child.kill("SIGTERM");
   if (await within(3000)) return;
   child.kill("SIGKILL");
-  await within(3000);
+  if (!await within(3000)) console.error(`agy-acp-bridge: process ${child.pid} did not exit after SIGKILL`);
 }
 
 function buildModels(providerID) {
@@ -144,7 +158,7 @@ export default Plugin.define({
     let child = null;
 
     if (await isBridge(baseURL)) {
-      apiKey = process.env.AGY_PROXY_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : "");
+      apiKey = process.env.AGY_PROXY_TOKEN || readToken(tokenFile);
       if (!apiKey || !await verifyBridge(baseURL, apiKey)) {
         throw new Error(`Cannot verify the ACP bridge at ${baseURL}; check the token and use bridge v0.3.0 or later`);
       }
@@ -166,10 +180,13 @@ export default Plugin.define({
 
     try {
       if (child) {
-        const tail = stderrTail(child);
+        const tail = stderrTail(child, apiKey);
         await once(child, "spawn");
         baseURL = `http://127.0.0.1:${await waitForPort(child, tail)}`;
-        if (!await verifyBridge(baseURL, apiKey)) throw new Error(`Cannot verify the managed bridge at ${baseURL}`);
+        if (!await verifyBridge(baseURL, apiKey)) {
+          const why = tail();
+          throw new Error(`Cannot verify the managed bridge at ${baseURL}` + (why ? `: ${why}` : ""));
+        }
       }
       const models = buildModels(providerID);
       await ctx.provider.transform((editor) => {
