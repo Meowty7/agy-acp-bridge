@@ -46,4 +46,4 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: ACP relay and spill cache
-        run: go test -race ./... -run 'TestACPToolRoundTripThroughTheRelay|TestACPResultCapThroughRelay|TestOpenCodeConfig'
+        run: go test -race ./... -run 'TestACPToolRoundTripThroughTheRelay|TestACPResultCapThroughRelay|TestOpenCodeConfig|TestSpillRead|TestResultDir|TestWithin|TestACPManagedBridgeSurvivesClosedStderr'

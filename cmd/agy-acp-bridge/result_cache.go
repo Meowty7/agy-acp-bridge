@@ -129,12 +129,15 @@ func resultReadPath(args any) string {
 	return filepath.Clean(p)
 }
 
-// isResultDir matches by path only (case-insensitively on Windows, through filepath.Rel).
-// It must not stat the tool-supplied directory, which on Windows could be a UNC share.
-// Only the trusted configured path is resolved, so its real spelling also matches.
+// isResultDir matches by path only, in the filesystem's spelling rules (pathKey). It
+// must not stat the tool-supplied directory, which on Windows could be a UNC share. Only
+// the trusted configured path is resolved, so its real spelling also matches.
 func isResultDir(dir string) bool {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	same := func(root string) bool {
-		rel, err := filepath.Rel(root, dir)
+		rel, err := filepath.Rel(pathKey(root), pathKey(dir))
 		return err == nil && rel == "."
 	}
 	if same(resultDir) {
@@ -144,7 +147,17 @@ func isResultDir(dir string) bool {
 	return err == nil && same(real)
 }
 
-func isResultRead(args any) bool { return isResultDir(filepath.Dir(resultReadPath(args))) }
+// shortNameResult: on Windows, a cache-file name in a directory spelled with short names.
+// It is answered locally (and refused) because the directory cannot be matched by path.
+func shortNameResult(p string) bool {
+	base := filepath.Base(strings.ReplaceAll(p, `\`, "/"))
+	return pathOS == "windows" && hasShortName(p) && resultName.MatchString(strings.ToLower(base))
+}
+
+func isResultRead(args any) bool {
+	p := resultReadPath(args)
+	return isResultDir(filepath.Dir(p)) || shortNameResult(p)
+}
 
 func cachedResultRead(args any, owner string) string {
 	p := resultReadPath(args)

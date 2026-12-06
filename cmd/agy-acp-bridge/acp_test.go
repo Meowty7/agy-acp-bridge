@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1049,5 +1050,40 @@ func TestACPShutdownRemovesOnlyTheCacheDirectoriesItCreated(t *testing.T) {
 	}
 	if strings.Join(after, ",") != "ocb1,opencode,sample-server" {
 		t.Errorf("after shutdown: %v", after)
+	}
+}
+
+// The plugin reads the managed bridge's stderr. If the host dies without stopping it,
+// the next log line hits a closed pipe; the bridge must not die of SIGPIPE before it
+// has shut agy down on stdin EOF.
+func TestACPManagedBridgeSurvivesClosedStderr(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGPIPE on Windows")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "--watch-stdin")
+	cmd.Env = append(os.Environ(), "FAKE_PROXY_MAIN=1", "AGY_PROXY_BACKEND=acp",
+		"AGY_PROXY_HOST=127.0.0.1", "AGY_PROXY_PORT=0", "AGY_PROXY_TOKEN=tok")
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	errp, _ := cmd.StderrPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	errp.Close() // the host is gone: stderr has no reader any more
+	// an unauthenticated POST makes the bridge log a refusal to stderr
+	resp, err := http.Post("http://127.0.0.1:"+strings.TrimSpace(line)+"/v1/chat/completions", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatalf("bridge gone after logging to a closed stderr: %v", err)
+	}
+	resp.Body.Close()
+	in.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("want a clean exit on stdin EOF, got %v", err)
 	}
 }

@@ -90,7 +90,10 @@ async function waitForPort(child, tail) {
       delay(15000, 0, { ref: false }),
     ]);
     if (port < 1 || port > 65535) {
-      await Promise.race([once(child, "exit"), delay(1000, undefined, { ref: false })]);
+      // stderr closes only after its last line has been delivered; the exit event can come first.
+      if (!child.stderr.closed) {
+        await Promise.race([once(child.stderr, "close").catch(() => {}), delay(1000, undefined, { ref: false })]);
+      }
       const status = child.exitCode ?? child.signalCode;
       const why = tail();
       throw new Error(

@@ -672,6 +672,9 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		if watchStdin {
+			// The host reads stderr; if it dies, a log line must not kill the bridge with
+			// SIGPIPE before stdin EOF has stopped agy.
+			signal.Ignore(syscall.SIGPIPE)
 			fmt.Fprintln(os.Stdout, port)
 			go func() {
 				_, _ = io.Copy(io.Discard, os.Stdin)

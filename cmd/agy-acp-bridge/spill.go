@@ -62,21 +62,68 @@ func spillBudget(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) || v < 256 {
 		return 8000
 	}
-	return math.Floor(v)
+	return math.Min(math.Floor(v), math.MaxInt32)
+}
+
+// pathOS selects the filesystem's path rules; tests set it to check other platforms.
+var pathOS = runtime.GOOS
+
+// pathKey spells a path the way the filesystem compares it, without touching the disk:
+// Windows drops the \\?\ prefix in front of a drive letter (filepath.Rel already ignores
+// case there), and macOS, whose default volumes are case-insensitive, lowercases.
+func pathKey(p string) string {
+	switch pathOS {
+	case "windows":
+		return localWindowsPath(p)
+	case "darwin":
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// localWindowsPath drops the \\?\ prefix in front of a drive letter; other forms, such
+// as \\?\UNC\, are left alone.
+func localWindowsPath(p string) string {
+	if pathOS == "windows" && strings.HasPrefix(p, `\\?\`) && len(p) >= 6 && p[5] == ':' {
+		return p[4:]
+	}
+	return p
+}
+
+var (
+	shortNamePart = regexp.MustCompile(`~[0-9]`)
+	// Windows shortens every long component (.system_generated too); this tail survives.
+	spillTail = regexp.MustCompile(`(?i)/steps/\d+/output\.txt$`)
+)
+
+// hasShortName reports a Windows 8.3 component (such as JOHNDO~1), which names the same
+// file as its long form but cannot be matched by comparing paths.
+func hasShortName(p string) bool {
+	for _, part := range strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if shortNamePart.MatchString(part) {
+			return true
+		}
+	}
+	return false
+}
+
+// shortNameSpill: on Windows, a saved-output path spelled with short names. Its owner
+// cannot be told without resolving it, so it is refused rather than passed on.
+func shortNameSpill(p string) bool {
+	return pathOS == "windows" && hasShortName(p) && spillTail.MatchString(strings.ReplaceAll(p, `\`, "/"))
 }
 
 // sameOwner compares session directory names the way the filesystem does.
 func sameOwner(dir, owner string) bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if pathOS == "windows" || pathOS == "darwin" {
 		return strings.EqualFold(dir, owner)
 	}
 	return dir == owner
 }
 
 // within reports whether p lies under dir by its path alone, without touching the disk.
-// On Windows filepath.Rel compares case-insensitively.
 func within(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
+	rel, err := filepath.Rel(pathKey(dir), pathKey(p))
 	return err == nil && filepath.IsLocal(rel)
 }
 
@@ -108,12 +155,15 @@ func spillRead(args any, owner string) (text string, handled, isErr bool) {
 	if p, err = filepath.Abs(p); err != nil {
 		return "", false, false
 	}
+	p = localWindowsPath(p)
 	var lexical string
 	switch {
 	case within(brainAbs, p):
-		lexical, _ = filepath.Rel(brainAbs, p)
+		lexical, _ = filepath.Rel(pathKey(brainAbs), pathKey(p))
 	case within(brain, p):
-		lexical, _ = filepath.Rel(brain, p)
+		lexical, _ = filepath.Rel(pathKey(brain), pathKey(p))
+	case owner != "" && shortNameSpill(p):
+		return spillDenied, true, true
 	default:
 		return "", false, false
 	}
