@@ -641,6 +641,10 @@ func main() {
 	if b := acpBuiltins; b != "allow" && b != "deny" {
 		die(fmt.Errorf("AGY_PROXY_ACP_BUILTINS must be allow or deny, not %q", b))
 	}
+	watchStdin := acpMode && len(os.Args) == 2 && os.Args[1] == "--watch-stdin"
+	if watchStdin {
+		logOut = os.Stderr
+	}
 	proxyToken = loadToken()
 	tokenDigest = sha256.Sum256([]byte(proxyToken))
 	if err := os.MkdirAll(imgDir, 0o777); err != nil {
@@ -667,7 +671,7 @@ func main() {
 		logf("backend acp, cwd %s, built-ins %s", acpCwd, acpBuiltins)
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-		if len(os.Args) == 2 && os.Args[1] == "--watch-stdin" {
+		if watchStdin {
 			fmt.Fprintln(os.Stdout, port)
 			go func() {
 				_, _ = io.Copy(io.Discard, os.Stdin)

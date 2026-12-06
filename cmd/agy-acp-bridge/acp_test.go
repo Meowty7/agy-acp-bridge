@@ -4,6 +4,7 @@ package main
 // HTTP handlers and the real mcp-stdio relay.
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -897,6 +898,43 @@ func TestACPProxyProcess(t *testing.T) {
 	cmd.Wait()
 	for _, pid := range append(agy, relays...) {
 		waitFor(t, "the process to be gone after the proxy was killed", func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+	}
+}
+
+func TestACPManagedStartup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "--watch-stdin")
+	cmd.Env = append(os.Environ(), "FAKE_PROXY_MAIN=1", "AGY_PROXY_BACKEND=acp",
+		"AGY_PROXY_HOST=127.0.0.1", "AGY_PROXY_PORT=0", "AGY_PROXY_TOKEN=tok")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			in.Close()
+			cmd.Wait()
+		}
+	}()
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || port < 1 || port > 65535 {
+		t.Fatalf("expected listening port on first stdout line, got %q", line)
+	}
+	in.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
 	}
 }
 
