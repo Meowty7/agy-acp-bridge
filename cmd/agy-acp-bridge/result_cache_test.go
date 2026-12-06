@@ -179,7 +179,11 @@ func TestResultDirIsMatchedByPathOnly(t *testing.T) {
 // resolved directory is still the cache. Only the trusted configured path is resolved.
 func TestResultDirMatchesTheResolvedConfiguredPath(t *testing.T) {
 	isolatedResults(t)
-	real := filepath.Join(t.TempDir(), "real")
+	base, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var -> /private/var
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "real")
 	if err := os.MkdirAll(real, 0o700); err != nil {
 		t.Fatal(err)
 	}

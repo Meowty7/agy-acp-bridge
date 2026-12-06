@@ -64,7 +64,12 @@ func TestSpillRead(t *testing.T) {
 // proxy.mjs resolves the brain dir itself with realpathSync, so a brain dir that is a
 // symlink still serves the files under it.
 func TestSpillReadWithSymlinkedBrainDir(t *testing.T) {
-	dir := t.TempDir()
+	// Start from the resolved temp dir: on macOS /var is itself a link to /private/var,
+	// and a path through a third, unconfigured link is deliberately not resolved.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	real := filepath.Join(dir, "real")
 	file := filepath.Join(real, "c", ".system_generated", "steps", "1", "output.txt")
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
