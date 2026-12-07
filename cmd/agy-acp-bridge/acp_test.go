@@ -969,8 +969,9 @@ func TestACPProxyProcess(t *testing.T) {
 		t.Errorf("%v %q", err, out())
 	}
 
-	e := startACP(t, "AGY_PROXY_BACKEND", "acp") // for its fake agy on PATH and FAKE_* settings only
-	cmd, out = startProxy("AGY_PROXY_ACP_CWD=" + t.TempDir())
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "") // for its fake agy on PATH and FAKE_* settings only
+	t.Setenv("AGY_PROXY_ACP_BUILTINS", "deny")
+	cmd, out = startProxy("AGY_PROXY_BACKEND=", "AGY_PROXY_ACP_CWD="+t.TempDir())
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -995,7 +996,10 @@ func TestACPProxyProcess(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if r := parseReply(t, string(b)); r.text != "token in env: false" {
-		t.Errorf("%q", b)
+		t.Fatalf("expected reply through the default ACP backend: %q", b)
+	}
+	if e.count("EV lean agent") != 1 {
+		t.Fatal("default ACP backend did not start the lean agent")
 	}
 	agy, relays := agyPids(e), relayPids(e)
 	if len(agy) != 1 || len(relays) != 1 {

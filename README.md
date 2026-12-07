@@ -30,17 +30,15 @@ Download a [prebuilt binary](https://github.com/Meowty7/agy-acp-bridge/releases)
 go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 ```
 
-`@latest` currently installs v0.3.1. Use `go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@main`
-or a source checkout for lean and TOON. See
-[binary paths and names](docs/configuration.md#go-install-and-prebuilt-binaries). npm/pnpm/Bun tarball install is in
+See [binary paths and names](docs/configuration.md#go-install-and-prebuilt-binaries). The npm/pnpm/Bun tarball is documented in
 [opencode/README.md](opencode/README.md).
 
 ## Standalone quick start
 
-Standalone defaults to `print`; select ACP to use the persistent `agy acp` backend on port 8789:
+Start the standalone bridge on port 8789, the port OpenCode looks for when reusing a bridge:
 
 ```sh
-AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
+AGY_PROXY_PORT=8789 agy-acp-bridge
 ```
 
 The example above uses `http://127.0.0.1:8789/v1`; the standalone server defaults to port 8788.
@@ -49,7 +47,11 @@ For Windows, manual OpenCode configuration, tokens and systemd, see
 
 ## How it works
 
-Packaged v0.3.1 binaries do not include lean or TOON. In current-source ACP, unset/empty `AGY_PROXY_ACP_LEAN` selects lean with `AGY_PROXY_ACP_BUILTINS=deny` (default) and standard with `allow`; `=0` forces standard, while `=1` errors with `allow`. TOON requires source that includes it and stays off unless `AGY_PROXY_TOON_TOOLS` lists exact comma-separated names of eligible client tools; it applies to matching results during live ACP, not `print`, and is per tool, not per model. See [lean binary setup](docs/configuration.md#testing-lean-with-the-plugin) and [tool-result configuration](docs/configuration.md#tool-results).
+Since v0.3.2, lean ACP is the default for both the standalone bridge and the OpenCode plugin.
+Set `AGY_PROXY_ACP_LEAN=0` for standard ACP or `AGY_PROXY_BACKEND=print` for the legacy standalone
+backend. Experimental TOON is off unless `AGY_PROXY_TOON_TOOLS` lists the exact names of client
+tools whose eligible ACP results should be converted. See [ACP settings](docs/configuration.md#acp-backend) and
+[tool results](docs/configuration.md#tool-results).
 
 ## Performance
 

@@ -7,7 +7,7 @@ project's earlier name so existing setups keep working.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGY_PROXY_BACKEND` | `print` | `acp`: one long-lived `agy acp` process (recommended). `print`: one `agy --print` process per turn. |
+| `AGY_PROXY_BACKEND` | `acp` | `acp`: one long-lived `agy acp` process. `print`: one `agy --print` process per turn, the standalone default before v0.3.2. |
 | `AGY_PROXY_HOST` | `127.0.0.1` | Listen address. The bridge speaks plain HTTP; keep it on loopback. |
 | `AGY_PROXY_PORT` | `8788` | Listen port. |
 | `AGY_PROXY_TOKEN` | — | Local bearer token. Takes precedence over the token file. |
@@ -17,7 +17,7 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_PROMPT_MAX` | `180000` | Largest prompt text sent to agy in one piece. |
 | `AGY_PROXY_DESC_MAX` | `600` | Tool descriptions are cut to this many characters (agy reads every schema). |
 | `AGY_PROXY_CAVEMAN` | on | `0` drops the built-in "terse output" instruction. |
-| `AGY_PROXY_STYLE` | — | Response-style instruction; empty or whitespace-only values are ignored. `AGY_PROXY_CAVEMAN=0` takes precedence. Requires a build from current source. |
+| `AGY_PROXY_STYLE` | — | Response-style instruction; empty or whitespace-only values are ignored. `AGY_PROXY_CAVEMAN=0` takes precedence. Available since v0.3.2. |
 | `AGY_PROXY_DEBUG` | off | Any value enables extra routing logs. |
 
 ## ACP backend
@@ -26,7 +26,7 @@ project's earlier name so existing setups keep working.
 | --- | --- | --- |
 | `AGY_PROXY_ACP_CWD` | `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/acp-cwd` | Working directory for standard ACP's process and sessions. In lean mode, the agy process starts in a temporary directory; this setting still controls session working directories. Keep it out of `/tmp`: agy reads and writes there without asking. |
 | `AGY_PROXY_ACP_BUILTINS` | `deny` | `deny` declines agy's own tools (shell, file edits); only reads of the session's own tool schemas and saved output are allowed. `allow` lets them run. This is a permission policy, not an OS sandbox. |
-| `AGY_PROXY_ACP_LEAN` | unset | In builds from current source, unset or empty selects lean with `AGY_PROXY_ACP_BUILTINS=deny` and standard ACP with `allow`. `0` forces standard; `1` forces lean, but errors with `allow`. Not included in packaged v0.3.1 binaries. |
+| `AGY_PROXY_ACP_LEAN` | unset | Since v0.3.2, unset or empty selects lean with `AGY_PROXY_ACP_BUILTINS=deny` and standard ACP with `allow`. `0` forces standard; `1` forces lean, but errors with `allow`. |
 | `AGY_PROXY_ACP_SLOTS` | `16` | MCP server names (`ocb0`…) per `agy acp` process before it is replaced. |
 | `AGY_PROXY_ACP_TRIM` | `skills,mcp` | Shorten OpenCode's `<available_skills>` and `<mcp_instructions>` blocks to their names. `skills` or `mcp` alone, or `off`. |
 | `AGY_PROXY_ACP_HISTORY_IMAGE_THRESHOLD_BYTES` | `0` (off) | When a conversation is replayed in full and earlier images exceed this many base64 bytes, they are replaced by a placeholder. |
@@ -41,7 +41,7 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_SPILL_READ_MAX` | `8000` | Page size when the model reads a saved result back. |
 | `AGY_PROXY_READ_BUDGET` | `10` | Consecutive read calls before the model is nudged to act on what it has. |
 | `AGY_PROXY_BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | Where agy stores its own oversized outputs, which the bridge reads back locally. |
-| `AGY_PROXY_TOON_TOOLS` | — | Experimental; requires a build from current source. Comma-separated exact tool names enable TOON for matching live ACP client-tool responses (e.g. `AGY_PROXY_TOON_TOOLS=lookup_records`); choose only tools that return datasets. Built-in read, edit, and terminal tool names are excluded, but this does not cover every namespaced alias. Eligible text is at most 32 KiB and a complete JSON array of at least two flat objects with matching fields and representable scalar values. Conversion occurs only when TOON is smaller than compact JSON and the original result with notes fits `AGY_PROXY_RESULT_CAP` (when enabled), preserving normal handling and saving of long results. Protocol and schemas do not change. |
+| `AGY_PROXY_TOON_TOOLS` | — | Experimental, available since v0.3.2. Comma-separated exact tool names enable TOON for matching live ACP client-tool responses (e.g. `AGY_PROXY_TOON_TOOLS=lookup_records`); choose only tools that return datasets. Built-in read, edit, and terminal tool names are excluded, but this does not cover every namespaced alias. Eligible text is at most 32 KiB and a complete JSON array of at least two flat objects with matching fields and representable scalar values. Conversion occurs only when TOON is smaller than compact JSON and the original result with notes fits `AGY_PROXY_RESULT_CAP` (when enabled), preserving normal handling and saving of long results. Protocol and schemas do not change. |
 
 ## npm launcher
 
@@ -51,7 +51,7 @@ project's earlier name so existing setups keep working.
 | `AGY_ACP_BRIDGE_CACHE` | `${XDG_CACHE_HOME:-~/.cache}/agy-acp-bridge` | Cache root, including for a custom path; the launcher stores binaries in `<root>/<version>/`. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | the GitHub release of the package version | Base URL holding the binaries and `SHA256SUMS` (for mirrors). |
 
-With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of the process that starts the compiled bridge, as with the other bridge options.
+With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of the process that starts the bridge.
 
 ## Install and run
 
@@ -68,16 +68,16 @@ that project's `opencode.json`:
 
 ### Standalone port and shell
 
-Standalone defaults to `print` on port 8788. To use ACP on port 8789:
+Standalone defaults to lean ACP on port 8788. To use the port OpenCode probes for an existing bridge:
 
 ```sh
-AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
+AGY_PROXY_PORT=8789 agy-acp-bridge
 ```
 
 PowerShell:
 
 ```powershell
-$env:AGY_PROXY_BACKEND="acp"; $env:AGY_PROXY_PORT="8789"; agy-acp-bridge
+$env:AGY_PROXY_PORT="8789"; agy-acp-bridge
 ```
 
 The local API uses plain HTTP on `127.0.0.1`; its bearer token is stored at
@@ -93,9 +93,9 @@ curl http://127.0.0.1:8789/v1/chat/completions \
 
 ### Go install and prebuilt binaries
 
-Go 1.27+ installs to `GOBIN`, or `GOPATH/bin` when `GOBIN` is unset. The `@latest` command
-currently installs v0.3.1; use `go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@main`
-or a checkout for current-source features. Release files use names such as
+`go install` writes to `GOBIN`, or `GOPATH/bin` when `GOBIN` is unset. Use
+`go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@main` to try unreleased changes.
+Release files use names such as
 `agy-acp-bridge-linux-amd64` (with OS/architecture suffixes; Windows files end in `.exe`). On Unix,
 run `chmod +x <filename>` then `./<filename>`; in PowerShell, run `.\<filename>.exe`. When using
 the downloaded file directly, replace `agy-acp-bridge` in the startup examples with its full path,
@@ -120,7 +120,6 @@ Adapt this unit to the installed binary path:
 Description=agy-acp-bridge (ACP mode)
 
 [Service]
-Environment=AGY_PROXY_BACKEND=acp
 Environment=AGY_PROXY_PORT=8789
 ExecStart=%h/go/bin/agy-acp-bridge
 Restart=always
@@ -134,12 +133,14 @@ from a fixed pool and can collide even when the bridges use different ports.
 
 ## Testing lean with the plugin
 
-The v0.3.1 plugin launcher downloads the v0.3.1 bridge, including when the plugin itself comes from
-a source checkout. To test current-source ACP behavior, run `go install ./cmd/agy-acp-bridge` from
-the checkout and set `AGY_ACP_BRIDGE_BIN` to the resulting absolute binary path in the environment
-that starts the OpenCode server. A running server does not inherit environment changes made later
-in the shell. To make the plugin start this binary instead of reusing a bridge, configure a free
-plugin port. For example, in `opencode.json`:
+The v0.3.2 plugin downloads the matching bridge binary and starts it in lean ACP by default.
+If OpenCode reuses an already-running bridge, upgrade that bridge separately to use lean.
+To compare lean with standard using the released binary, restart the bridge with
+`AGY_PROXY_ACP_LEAN=0` for standard or `AGY_PROXY_ACP_LEAN=1` for lean.
+
+To test unreleased changes, run `go install ./cmd/agy-acp-bridge` from the checkout and set
+`AGY_ACP_BRIDGE_BIN` to its absolute path in the environment that starts the OpenCode server.
+Use a free plugin port to start this binary instead of reusing a bridge. For example, in `opencode.json`:
 
 ```json
 {

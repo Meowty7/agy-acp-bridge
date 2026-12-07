@@ -10,9 +10,9 @@ the same version on first run, checks it against the release's `SHA256SUMS`, cac
 `XDG_CACHE_HOME` is unset), and then runs it with your arguments.
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.1/meowty7-agy-acp-bridge-0.3.1.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.2/meowty7-agy-acp-bridge-0.3.2.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.2/meowty7-agy-acp-bridge-0.3.2.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3.2/meowty7-agy-acp-bridge-0.3.2.tgz
 ```
 
 Run `agy-acp-bridge opencode-config` to print the OpenCode V2 provider block. To use this

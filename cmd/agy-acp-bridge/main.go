@@ -6,8 +6,8 @@
 // is matched to the agy process that opened it (peer port -> pid via `ss`, then up the
 // parent chain); if that lookup fails, the most recent tool-using run is used.
 //
-// AGY_PROXY_BACKEND=acp drives agy through one long-lived `agy acp` process instead (acp.go);
-// each ACP session then gets its own MCP bridge (relay.go) and no `ss` guessing is involved.
+// The default ACP backend drives one long-lived `agy acp` process (acp.go). Each session
+// gets its own MCP bridge (relay.go). The `print` backend uses the process lookup above.
 //
 // Access: POST requests need `Authorization: Bearer <token>` (AGY_PROXY_TOKEN, else the
 // token file, created on first start), a JSON content type and no Origin header.
@@ -634,7 +634,7 @@ func main() {
 		}
 		return
 	}
-	switch b := envStr("AGY_PROXY_BACKEND", "print"); b {
+	switch b := envStr("AGY_PROXY_BACKEND", "acp"); b {
 	case "print":
 	case "acp":
 		acpMode = true

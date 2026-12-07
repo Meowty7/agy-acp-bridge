@@ -30,16 +30,15 @@ Descarga un [binario precompilado](https://github.com/Meowty7/agy-acp-bridge/rel
 go install github.com/Meowty7/agy-acp-bridge/cmd/agy-acp-bridge@latest
 ```
 
-`@latest` instala actualmente v0.3.1. Para lean y TOON, usa `@main` o un checkout del código
-fuente. Consulta [rutas y nombres de binario](docs/configuration.md#go-install-and-prebuilt-binaries). La instalación
-del tarball npm/pnpm/Bun está en [opencode/README.md](opencode/README.md).
+Consulta [rutas y nombres de binarios](docs/configuration.md#go-install-and-prebuilt-binaries).
+La instalación del tarball con npm/pnpm/Bun está en [opencode/README.md](opencode/README.md).
 
 ## Inicio rápido del puente independiente
 
-El modo independiente usa `print` por defecto; elige ACP para usar el backend persistente `agy acp` en el puerto 8789:
+Inicia el puente independiente en el puerto 8789, el que OpenCode consulta para reutilizar un puente:
 
 ```sh
-AGY_PROXY_BACKEND=acp AGY_PROXY_PORT=8789 agy-acp-bridge
+AGY_PROXY_PORT=8789 agy-acp-bridge
 ```
 
 El ejemplo anterior usa `http://127.0.0.1:8789/v1`; el servidor independiente usa el puerto 8788
@@ -48,7 +47,13 @@ por defecto. Para Windows, OpenCode manual, tokens y systemd, consulta la
 
 ## Cómo funciona
 
-Los binarios v0.3.1 no incluyen lean ni TOON. En ACP con código fuente actual, `AGY_PROXY_ACP_LEAN` vacío o sin definir selecciona lean con `AGY_PROXY_ACP_BUILTINS=deny` (valor predeterminado) y ACP estándar con `allow`; `=0` fuerza el modo estándar y `=1` da error con `allow`. TOON requiere código fuente que lo incluya y permanece desactivado salvo que `AGY_PROXY_TOON_TOOLS` liste nombres exactos, separados por comas, de herramientas del cliente aptas; solo se aplica a sus resultados durante ACP en vivo, no en `print`, y se configura por herramienta, no por modelo. Consulta [cómo usar el binario lean](docs/configuration.md#testing-lean-with-the-plugin) y la [configuración de resultados](docs/configuration.md#tool-results).
+Desde v0.3.2, ACP lean es el modo predeterminado tanto para el puente independiente como para el
+plugin de OpenCode. Usa `AGY_PROXY_ACP_LEAN=0` para volver al ACP estándar o `AGY_PROXY_BACKEND=print`
+para usar el modo independiente anterior. TOON es experimental y solo se activa para los resultados
+ACP aptos de las herramientas del cliente que se enumeren por su nombre exacto en
+`AGY_PROXY_TOON_TOOLS`. Consulta la
+[configuración de ACP](docs/configuration.md#acp-backend) y los
+[resultados de herramientas](docs/configuration.md#tool-results).
 
 ## Rendimiento
 
