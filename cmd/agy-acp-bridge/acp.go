@@ -1069,10 +1069,19 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 			logf("acp %s: %s failed: %s", jsSlice(sess.id, 8), m, jsSlice(err.Error(), 120))
 		}
 		if err == nil {
+			if err = acpModel(c, sess, res, o.model); err != nil {
+				mu.Lock()
+				delete(acpSess, sess.id)
+				delete(bridges, sess.bridge)
+				dropConv(o.key, sess.id)
+				mu.Unlock()
+				go c.callT("session/close", obj{{"sessionId", sess.id}}, 10*time.Second)
+				return sess, err
+			}
 			mu.Lock()
 			sess.child = c
 			mu.Unlock()
-			return sess, acpModel(c, sess, res, o.model)
+			return sess, nil
 		}
 		// cannot be reopened: forget it and start over with the whole history
 		mu.Lock()
