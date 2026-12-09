@@ -67,10 +67,8 @@ func TestRoutesAndRefusals(t *testing.T) {
 	if code != 200 || body != `{"ok":true}` || h.Get("Content-Type") != "application/json" || h.Get("Content-Length") != "11" {
 		t.Errorf("health: %d %q %v", code, body, h)
 	}
-	// The list is the Node version's plus the models agy has added since (Neon).
-	nodePart := strings.TrimSuffix(loadExpected(t).ModelsBody, "]}")
 	code, body, _ = do(t, ts, "GET", "/v1/models", "")
-	if code != 200 || !strings.HasPrefix(body, nodePart) || !strings.HasSuffix(body, "]}") {
+	if code != 200 || !strings.HasSuffix(body, "]}") {
 		t.Errorf("models: %d %q", code, body)
 	}
 	for _, id := range []string{"gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-pro-orchestrator-neon"} {

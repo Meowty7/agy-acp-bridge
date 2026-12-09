@@ -48,18 +48,21 @@ var (
 	tokenDigest [32]byte
 
 	models = []string{
-		"gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low",
 		"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
-		"gemini-pro-orchestrator-g1-pro",
-		"gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
 		"claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
 		"claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
-		"gpt-oss-120b-medium",
 		// Additional CLI model identifiers.
 		"gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-low",
 		"gemini-pro-orchestrator-neon",
 		"gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low",
 		"gemini-pro-orchestrator", "gemini-pro-orchestrator-argon",
+	}
+	// Preserve these previously listed IDs so agy reports its own unknown-model error.
+	unlistedModels = map[string]bool{
+		"gemini-4-argon-medium": true, "gemini-4-argon-high": true, "gemini-4-argon-low": true,
+		"gemini-pro-orchestrator-g1-pro": true,
+		"gemini-3.8-flash-high":          true, "gemini-3.8-flash-medium": true, "gemini-3.8-flash-low": true,
+		"gpt-oss-120b-medium": true,
 	}
 	effortRE = regexp.MustCompile(`-(low|medium|high|xhigh)$`)
 	jsonCT   = regexp.MustCompile(`(?i)^application/json\b`)
@@ -270,7 +273,7 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 		modelKey = defaultModel
 	}
 	model := defaultModel
-	if s, ok := modelKey.(string); ok && isModel(s) {
+	if s, ok := modelKey.(string); ok && (isModel(s) || unlistedModels[s]) {
 		model = s
 	}
 	// OpenCode's reasoning_effort (variant picker) -> same model at that level, if agy offers it
