@@ -60,11 +60,17 @@ func findConvIf(key, model string, msgs []any, ok func(*conv) bool) (*conv, []an
 }
 
 func findConvHashed(key, model string, msgs []any, hs []string, ok func(*conv) bool) (*conv, []any) {
+	return findConvAccepted(key, msgs, hs, func(c *conv) bool {
+		return c.model == model && (ok == nil || ok(c))
+	})
+}
+
+func findConvAccepted(key string, msgs []any, hs []string, accept func(*conv) bool) (*conv, []any) {
 	var best *conv
 	list := sessions[key]
 	for i := range list {
 		c := &list[i]
-		if c.model != model || len(c.hashes) >= len(hs) || (best != nil && len(c.hashes) <= len(best.hashes)) || (ok != nil && !ok(c)) {
+		if len(c.hashes) >= len(hs) || (best != nil && len(c.hashes) <= len(best.hashes)) || !accept(c) {
 			continue
 		}
 		match := true

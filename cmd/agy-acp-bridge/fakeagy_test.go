@@ -280,7 +280,7 @@ func (f *fakeAgyT) handle(m any) {
 		f.open(sid, p)
 		f.reply(id, opened(sid))
 	case "session/set_model":
-		if os.Getenv("FAKE_SET_MODEL_FAIL") == "1" {
+		if os.Getenv("FAKE_SET_MODEL_FAIL") == "1" || os.Getenv("FAKE_SET_MODEL_FAIL_FOR") == toStr(get(p, "modelId")) && os.Getenv("FAKE_SET_MODEL_FAIL_FOR") != "" {
 			f.fail(id, "fake set_model failure")
 			return
 		}

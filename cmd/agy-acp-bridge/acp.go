@@ -91,6 +91,7 @@ type asess struct {
 	bridge   string    // unguessable; how /mcp finds this session
 	tools    []any
 	toolsKey string
+	model    string        // last confirmed model, guarded by mu
 	turn     *run          // the turn in progress
 	busy     chan struct{} // closed when the outstanding session/prompt has returned
 	users    int           // requests holding the session
@@ -1045,8 +1046,26 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	sess := acpSess[o.convID]
 	if o.convID != "" && sess != nil && sess.child == c {
 		sess.users++
+		current := sess.model
 		mu.Unlock()
-		return sess, nil
+		if current == o.model {
+			return sess, nil
+		}
+		err := acpModel(c, sess, nil, o.model)
+		mu.Lock()
+		if err == nil {
+			sess.model = o.model
+			mu.Unlock()
+			return sess, nil
+		}
+		sess.users--
+		sess.model = ""
+		logf("new session for %s: reason=model_switch_failed", jsSlice(o.key, 8))
+		o.convID, o.prompt = "", o.fullPrompt
+		r.convID = ""
+		mu.Unlock()
+		sess = nil
+		mu.Lock()
 	}
 	if sess != nil { // known, but its process is gone: the same session under a new bridge
 		delete(bridges, sess.bridge)
@@ -1079,7 +1098,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 				return sess, err
 			}
 			mu.Lock()
-			sess.child = c
+			sess.child, sess.model = c, o.model
 			mu.Unlock()
 			return sess, nil
 		}
@@ -1122,7 +1141,13 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	acpSess[sess.id] = sess
 	mu.Unlock()
 	logf("acp %s new session slot=%s model=%s", jsSlice(sess.id, 8), slot, o.model)
-	return sess, acpModel(c, sess, res, o.model)
+	err = acpModel(c, sess, res, o.model)
+	if err == nil {
+		mu.Lock()
+		sess.model = o.model
+		mu.Unlock()
+	}
+	return sess, err
 }
 
 // acpModel selects the model unless the session already has it.
@@ -1168,6 +1193,11 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 			hs[i] = hashMsg(m)
 		}
 		found, delta = findConvHashed(key, model, msgs, hs, ok)
+		if found == nil && strings.HasPrefix(model, "gemini-4-") {
+			found, delta = findConvAccepted(key, msgs, hs, func(c *conv) bool {
+				return c.model != model && strings.HasPrefix(c.model, "gemini-4-") && ok(c)
+			})
+		}
 	}
 	if found == nil {
 		reason, stored, prefix := noResumeReason(key, model, msgs, hs, sessions[key], rejected)
@@ -1180,7 +1210,11 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 		o.sysText += "\n\n" + leanToolGuide(tools)
 	}
 	if found != nil {
-		logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))
+		if found.model != model {
+			logf("resume %s conv=%s send=%d/%d model %s -> %s", key, jsSlice(found.id, 8), len(delta), len(msgs), found.model, model)
+		} else {
+			logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))
+		}
 		o.convID = found.id
 		o.prompt = resumePrompt(found, sys, sysNow, delta)
 	}
