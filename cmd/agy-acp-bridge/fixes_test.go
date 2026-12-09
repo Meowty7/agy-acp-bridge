@@ -61,14 +61,15 @@ func TestOnlyWholeNoticesCount(t *testing.T) {
 // in its text; only text counts as the answer. A model that calls one anyway is told so at
 // once, the call never goes to OpenCode, and the reply is the model's text.
 func TestACPRequestThatForbidsToolsGetsTextNotToolCalls(t *testing.T) {
-	for name, last := range map[string]string{
-		"compaction": "MODE:tool <<alpha|{}>> Example A: do not continue the task or call tools.",
-		"its retry":  "MODE:tool <<alpha|{}>> Example B: do not call tools.",
+	for name, history := range map[string]string{
+		"compaction": um("MODE:tool <<alpha|{}>>") + "," + am("did things") + "," + um(testCompactInitial),
+		"update":     um("MODE:tool <<alpha|{}>>") + "," + am("did things") + "," + um(testCompactUpdate),
+		"its retry":  um("MODE:tool <<alpha|{}>>") + "," + am("did things") + "," + um(testCompactInitial) + "," + um(testCompactRetry),
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLog(t)
 			e := startACP(t)
-			r := parseReply(t, e.post("k", body("["+um("earlier")+","+am("did things")+","+um(last)+"]", toolsA)))
+			r := parseReply(t, e.post("k", body("["+history+"]", toolsA)))
 			if r.finish != "stop" || len(r.calls) != 0 || !strings.Contains(r.text, noToolsNote) {
 				t.Fatalf("response: %+v\n%s", r, logs())
 			}

@@ -97,6 +97,10 @@ func (s *sink) close(u any) {
 }
 
 func (s *sink) end(err string, u any) {
+	s.endReason(err, u, "stop")
+}
+
+func (s *sink) endReason(err string, u any, reason string) {
 	if s.ended {
 		return
 	}
@@ -104,7 +108,7 @@ func (s *sink) end(err string, u any) {
 		if err != "" {
 			s.send(obj{{"content", "[agy error: " + err + "]"}}, nil)
 		}
-		s.send(obj{}, "stop")
+		s.send(obj{}, reason)
 		s.close(u)
 		return
 	}
@@ -117,7 +121,7 @@ func (s *sink) end(err string, u any) {
 		}
 		s.status, s.body = 200, stringify(obj{
 			{"id", s.id}, {"object", "chat.completion"}, {"created", s.created}, {"model", s.model},
-			{"choices", []any{obj{{"index", 0}, {"message", obj{{"role", "assistant"}, {"content", s.content.String()}}}, {"finish_reason", "stop"}}}},
+			{"choices", []any{obj{{"index", 0}, {"message", obj{{"role", "assistant"}, {"content", s.content.String()}}}, {"finish_reason", reason}}}},
 			{"usage", usage},
 		})
 	}

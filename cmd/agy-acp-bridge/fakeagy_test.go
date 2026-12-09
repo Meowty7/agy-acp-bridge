@@ -268,9 +268,22 @@ func (f *fakeAgyT) handle(m any) {
 			f.fail(id, "session not found")
 			return
 		}
+		if gate := os.Getenv("FAKE_REOPEN_GATE"); gate != "" && method == "session/resume" {
+			f.logLine("EV resume held")
+			for i := 0; i < 2000; i++ {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
 		f.open(sid, p)
 		f.reply(id, opened(sid))
 	case "session/set_model":
+		if os.Getenv("FAKE_SET_MODEL_FAIL") == "1" {
+			f.fail(id, "fake set_model failure")
+			return
+		}
 		f.reply(id, obj{})
 	case "session/close":
 		f.reply(id, obj{}) // the real one leaves the session's MCP server running too
@@ -519,6 +532,9 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		f.text(s.id, "dying")
 		time.Sleep(50 * time.Millisecond)
 		os.Exit(3)
+	case "tokenlimit":
+		f.text(s.id, "partial output")
+		stop = "max_tokens"
 	default:
 		if strings.Contains(text, "declined automatically") {
 			f.text(s.id, "switched")

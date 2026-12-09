@@ -209,6 +209,7 @@ type startOpts struct {
 
 type run struct {
 	opts       startOpts
+	started    time.Time
 	cmd        *exec.Cmd
 	pid        int
 	tools      []any
@@ -300,7 +301,7 @@ func startRun(o startOpts) *run {
 	stderr, _ := cmd.StderrPipe()
 	startErr := cmd.Start()
 
-	r := &run{opts: o, cmd: cmd, tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}}
+	r := &run{opts: o, started: time.Now(), cmd: cmd, tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}}
 	turns := promptTurns(o.prompt)
 	if r.priming = len(turns) - 1; r.priming > 0 {
 		logf("prompt of %d KB goes in %d turns", len(o.prompt)/1000, len(turns))
@@ -896,6 +897,11 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 	var keep []*parked
 	for i, p := range r.awaiting {
 		if !p.sent { // OpenCode has not seen this call yet
+			if r.opts.noTools {
+				delete(runsByCall, p.id)
+				p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", noToolsNote}}}}}}}
+				continue
+			}
 			keep = append(keep, p)
 			continue
 		}
@@ -918,6 +924,10 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 		p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"content", []any{obj{{"type", "text"}, {"text", text + suffix}}}}}}}
 	}
 	r.awaiting = keep
+	if r.opts.noTools {
+		r.queued = nil
+		r.clearBatch()
+	}
 	if len(r.queued) > 0 {
 		r.flushCalls()
 	}

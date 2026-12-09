@@ -747,11 +747,22 @@ func TestACPSystemPromptIsInThePromptNotInAppend(t *testing.T) {
 		}
 	})
 	t.Run("agy refuses the append: the policy moves into the prompt text too", func(t *testing.T) {
-		e := startACP(t, "FAKE_APPEND_MAX", "100")
+		e := startACP(t, "FAKE_APPEND_MAX", "100", "AGY_PROXY_ACP_LEAN", "1")
 		r := parseReply(t, e.post("k", body(`[{"role":"system","content":"SYS"},`+um("MODE:echo <<ok>>")+`]`, toolsA)))
 		ns := e.in("session/new")
+		if len(ns) != 2 {
+			t.Fatalf("got %d session/new calls, want 2", len(ns))
+		}
+		servers := get(ns[1], "mcpServers").([]any)
+		if len(servers) != 1 || toStr(get(servers[0], "name")) == "" || get(servers[0], "command") != exePath() {
+			t.Fatalf("fallback must register an MCP server: %s", stringify(servers))
+		}
+		name := toStr(get(servers[0], "name"))
 		if p := promptTexts(e)[0]; r.text != "ok" || len(ns) != 2 || get(ns[1], "_meta") != undefined || !strings.HasPrefix(p, "System: Default style") || !strings.Contains(p, "\n\nSystem: SYS\n\nUser: ") {
 			t.Errorf("%+v %d session/new, prompt %.100q", r, len(ns), p)
+		}
+		if p := promptTexts(e)[0]; !strings.Contains(p, "Use only the MCP server named "+strconv.Quote(name)+" for this session.") {
+			t.Errorf("fallback prompt missing registered MCP server %q: %s", name, p)
 		}
 	})
 	t.Run("nothing of the proxy's own to say: no append at all", func(t *testing.T) {
@@ -1126,7 +1137,7 @@ func TestACPRealUserMessageAfterToolResultsAbandonsTheTurn(t *testing.T) {
 	r1 := parseReply(t, e.post("k", body("["+msgs+"]", toolsA)))
 	// the replayed history starts with MODE:tool again, so the new session calls the tool once more
 	r2 := parseReply(t, e.post("k", body("["+msgs+","+assistantCalls(r1.calls)+","+toolJSON(r1.calls[0].id, "R")+","+um("again")+"]", toolsA)))
-	if r2.finish != "tool_calls" || !strings.Contains(logs(), "killing abandoned run acp fake-1\n") || strings.Contains(logs(), "run 0") {
+	if r2.finish != "tool_calls" || !strings.Contains(logs(), "killing abandoned run acp fake-1: reason=followed_by_user ") || strings.Contains(logs(), "run 0") {
 		t.Errorf("%+v %q", r2, logs())
 	}
 	e.waitLog("EV cancel fake-1")

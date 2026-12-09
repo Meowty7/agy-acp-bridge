@@ -362,7 +362,7 @@ func TestAbandonedRunIsKilledAndLogged(t *testing.T) {
 	mu.Lock()
 	_, parkedStill := runsByCall["stale1"]
 	mu.Unlock()
-	if parkedStill || !strings.Contains(logs(), "killing abandoned run 4242\n") {
+	if parkedStill || !strings.Contains(logs(), "killing abandoned run 4242: reason=followed_by_user ") {
 		t.Errorf("parked=%v log=%q", parkedStill, logs())
 	}
 }

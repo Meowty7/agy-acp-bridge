@@ -293,25 +293,28 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	defer mu.Unlock()
 
 	// Resuming: trailing tool messages answer calls a live agy run is waiting on. OpenCode
-	// can put notices of its own after them (its tool catalog changed, a background command
+	// can put notices of its own among them (its tool catalog changed, a background command
 	// or a subagent finished): those are not a new request, they go to the model with the
 	// results.
-	end := len(messages)
 	var notes []string
-	for end > 0 && isNotice(messages[end-1]) {
-		notes = append([]string{jsTrim(textOf(get(messages[end-1], "content")))}, notes...)
-		end--
-	}
 	var toolMsgs []any
-	for i := end - 1; i >= 0 && get(messages[i], "role") == "tool"; i-- {
-		toolMsgs = append(toolMsgs, messages[i])
+	for i := len(messages) - 1; i >= 0; i-- {
+		if get(messages[i], "role") == "tool" {
+			toolMsgs = append(toolMsgs, messages[i])
+		} else if isNotice(messages[i]) {
+			notes = append(notes, jsTrim(textOf(get(messages[i], "content"))))
+		} else {
+			break
+		}
 	}
-	if len(toolMsgs) == 0 {
-		notes = nil
+	for i, j := 0, len(notes)-1; i < j; i, j = i+1, j-1 {
+		notes[i], notes[j] = notes[j], notes[i]
 	}
 	for _, t := range toolMsgs {
 		if id, _ := get(t, "tool_call_id").(string); runsByCall[id] != nil {
-			runsByCall[id].resume(toolMsgs, s, plain(messages), strings.Join(notes, "\n\n"))
+			run := runsByCall[id]
+			run.opts.noTools = noToolsForRequest(payload, messages, len(run.tools) > 0)
+			run.resume(toolMsgs, s, plain(messages), strings.Join(notes, "\n\n"))
 			return
 		}
 	}
@@ -319,7 +322,52 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 		if get(m, "role") == "tool" {
 			id, _ := get(m, "tool_call_id").(string)
 			if stale := runsByCall[id]; stale != nil && !stale.done {
-				logf("killing abandoned run %s", stale.name())
+				live := map[string]bool{}
+				for call, r := range runsByCall {
+					if r == stale {
+						live[call] = true
+					}
+				}
+				results, matched := 0, 0
+				for _, msg := range messages {
+					if get(msg, "role") == "tool" {
+						results++
+						call, _ := get(msg, "tool_call_id").(string)
+						if live[call] {
+							matched++
+						}
+					}
+				}
+				now := time.Now()
+				age, wait := int64(0), int64(0)
+				if !stale.started.IsZero() {
+					age = now.Sub(stale.started).Milliseconds()
+				}
+				var oldest time.Time
+				for _, p := range stale.awaiting {
+					if live[p.id] && !p.since.IsZero() && (oldest.IsZero() || p.since.Before(oldest)) {
+						oldest = p.since
+					}
+				}
+				if !oldest.IsZero() {
+					wait = now.Sub(oldest).Milliseconds()
+				}
+				waiting := 0
+				if len(live) > 0 {
+					waiting = 1
+				}
+				current := plain(messages)
+				newMsgs, newUser := 0, 0
+				if len(current) > len(stale.msgs) {
+					newMsgs = len(current) - len(stale.msgs)
+					for _, msg := range current[len(stale.msgs):] {
+						if get(msg, "role") == "user" {
+							newUser++
+						}
+					}
+				}
+				logf("killing abandoned run %s: reason=%s live=%d results=%d matched=%d waiting=%d age_ms=%d wait_ms=%d new_msgs=%d new_user=%d same_key=%t",
+					stale.name(), abandonReason(messages, stale.msgs, live), len(live), results, matched, waiting, age, wait, newMsgs, newUser, key == stale.opts.key)
 				stale.kill("")
 			}
 		}
@@ -340,7 +388,7 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 			}
 		}
 	}
-	noTools := len(tools) > 0 && noToolsAsked(messages)
+	noTools := noToolsForRequest(payload, messages, len(tools) > 0)
 	if acpMode {
 		acpDispatch(messages, tools, model, key, s, noTools)
 		return
@@ -367,34 +415,82 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 }
 
 // isNotice: a user message that is one of OpenCode's own notices, not something the user
-// said: a single <system-update>, <shell …> (a background command ended) or <subagent …>
-// element. Taken for a new request, each one threw away the turn waiting on its tool
+// said: a single <system-update>, <shell …>, <subagent …> or a recognized
+// <background-result …> element. Taken for a new request, each one threw away the turn waiting on its tool
 // results and replayed the whole history into a new session.
 func isNotice(m any) bool {
 	if get(m, "role") != "user" {
 		return false
 	}
 	t := jsTrim(textOf(get(m, "content")))
+	if backgroundNoticeRE.MatchString(t) {
+		end := "</background-result>"
+		return strings.HasSuffix(t, end) && strings.Index(t, end) == len(t)-len(end)
+	}
 	tag := noticeRE.FindStringSubmatch(t)
 	return tag != nil && strings.HasSuffix(t, "</"+tag[1]+">")
 }
 
 var noticeRE = regexp.MustCompile(`^<(system-update|shell|subagent)[\s>]`)
+var backgroundNoticeRE = regexp.MustCompile(`^<background-result\s+kind="(?:shell|subagent)"[\s>]`)
 
-// noToolsAsked: the request's last message tells the model not to call tools. OpenCode's
-// compaction request does (and its retry): it carries the session's tool list all the same,
-// ignores any tool call in the answer and fails with "produced no summary". Such a turn
-// keeps its tools (the session is the same), but a call is answered at once with
-// noToolsNote instead of going to OpenCode, which would never answer it.
+func noToolsForRequest(payload any, messages []any, hasTools bool) bool {
+	choice := get(payload, "tool_choice")
+	if choice == "none" {
+		return true
+	}
+	if choice == "required" {
+		return false
+	}
+	name, ok := get(get(choice, "function"), "name").(string)
+	if get(choice, "type") == "function" && ok && jsTrim(name) != "" {
+		return false
+	}
+	return hasTools && noToolsAsked(messages)
+}
+
+// noToolsAsked recognizes the observed OpenCode compaction prompt and retry.
 func noToolsAsked(messages []any) bool {
 	if len(messages) == 0 {
 		return false
 	}
 	last := messages[len(messages)-1]
-	return get(last, "role") == "user" && noToolsRE.MatchString(textOf(get(last, "content")))
+	if get(last, "role") != "user" {
+		return false
+	}
+	text := textOf(get(last, "content"))
+	if text == "The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template." {
+		if len(messages) < 2 {
+			return false
+		}
+		previous := messages[len(messages)-2]
+		return get(previous, "role") == "user" && isCompactionPrompt(textOf(get(previous, "content")))
+	}
+	return isCompactionPrompt(text)
 }
 
-var noToolsRE = regexp.MustCompile(`(?i)\bdo not (?:continue the task or )?call tools\b`)
+func isCompactionPrompt(text string) bool {
+	parts := strings.Split(text, "\n\n")
+	if len(parts) < 4 || (parts[0] != "You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work." &&
+		parts[0] != "Update the existing checkpoint in the conversation above into one consolidated summary.") {
+		return false
+	}
+	lastParagraph := parts[len(parts)-1]
+	return parts[len(parts)-2] == "Do not continue the task or call tools." &&
+		(lastParagraph == "Return only the structured summary in the requested format." ||
+			lastParagraph == "Return only the structured summary in the requested format. Do not include a preamble, explanation, or other commentary.") &&
+		hasSummaryTemplate(strings.Join(parts[1:len(parts)-2], "\n\n"))
+}
+
+func hasSummaryTemplate(text string) bool {
+	start := strings.Index(text, "<template>")
+	if start < 0 {
+		return false
+	}
+	body := text[start+len("<template>"):]
+	end := strings.Index(body, "</template>")
+	return end >= 0 && jsTrim(body[:end]) != ""
+}
 
 const noToolsNote = "Tool calls are disabled for this reply and will fail. Answer with text only."
 

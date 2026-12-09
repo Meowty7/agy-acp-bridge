@@ -20,7 +20,11 @@ func hashMsg(m any) string {
 	if arr, ok := get(m, "tool_calls").([]any); ok {
 		for _, t := range arr {
 			fn := get(t, "function")
-			calls = append(calls, []any{get(fn, "name"), get(fn, "arguments")})
+			call := []any{get(fn, "name"), get(fn, "arguments")}
+			if acpMode && len(arr) > 1 {
+				call = append(call, get(t, "id"))
+			}
+			calls = append(calls, call)
 		}
 	}
 	id := get(m, "tool_call_id")
@@ -52,6 +56,10 @@ func findConvIf(key, model string, msgs []any, ok func(*conv) bool) (*conv, []an
 	for i, m := range msgs {
 		hs[i] = hashMsg(m)
 	}
+	return findConvHashed(key, model, msgs, hs, ok)
+}
+
+func findConvHashed(key, model string, msgs []any, hs []string, ok func(*conv) bool) (*conv, []any) {
 	var best *conv
 	list := sessions[key]
 	for i := range list {

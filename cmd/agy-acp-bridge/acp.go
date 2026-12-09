@@ -84,6 +84,7 @@ type acpChild struct {
 
 // asess is an ACP session as the proxy knows it. It outlives the child it was opened in.
 type asess struct {
+	openMu   sync.Mutex // serializes reopening this session, without blocking other sessions
 	id       string
 	child    *acpChild // the process it is open in
 	slot     string    // its MCP server name there; "" without tools
@@ -693,7 +694,7 @@ func (r *run) cancelPrompt() {
 }
 
 func startACPTurn(o startOpts) *run { // mu held
-	r := &run{opts: o, tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}, acp: true}
+	r := &run{opts: o, started: time.Now(), tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}, acp: true}
 	r.usageFn = r.acpUsage
 	r.touch()
 	o.sink.run = r
@@ -715,6 +716,23 @@ func (r *run) acpTurn() {
 		}
 	}()
 	o := &r.opts
+	mu.Lock()
+	opening := acpSess[o.convID]
+	mu.Unlock()
+	if opening != nil {
+		opening.openMu.Lock()
+	}
+	locked := opening != nil
+	defer func() {
+		if locked {
+			opening.openMu.Unlock()
+		}
+	}()
+	mu.Lock()
+	if o.convID != "" && (opening == nil || acpSess[o.convID] != opening) {
+		o.convID, o.prompt, r.convID = "", o.fullPrompt, ""
+	}
+	mu.Unlock()
 	c, slot, err := acpLease(o.convID, len(o.tools) > 0)
 	if err != nil {
 		r.acpFail(err.Error())
@@ -722,11 +740,17 @@ func (r *run) acpTurn() {
 	}
 	defer func() { mu.Lock(); c.leases--; mu.Unlock() }()
 	sess, err := acpOpen(r, c, slot)
+	if locked {
+		opening.openMu.Unlock()
+		locked = false
+	}
+	if sess != nil {
+		defer func() { mu.Lock(); sess.users--; acpSweep(); mu.Unlock() }()
+	}
 	if err != nil {
 		r.acpFail(err.Error())
 		return
 	}
-	defer func() { mu.Lock(); sess.users--; acpSweep(); mu.Unlock() }()
 
 	// one prompt at a time per session: a turn that was stopped may still be returning
 	var busy chan struct{}
@@ -746,7 +770,7 @@ func (r *run) acpTurn() {
 			// sent, or returning after a cancel): stop it, like an abandoned print-mode run
 			if t := sess.turn; t != nil && t != r && !t.done {
 				logf("stopping the turn still running on acp %s", jsSlice(sess.id, 8))
-				t.kill("")
+				t.kill("replaced by a newer request")
 			}
 			b := sess.busy
 			mu.Unlock()
@@ -848,7 +872,7 @@ func (r *run) acpTurn() {
 			// "User declined" as the user's answer); tell it once why, in the session.
 			text = "System: these calls were declined automatically by the bridge: " + strings.Join(r.declined, ", ") +
 				". This was not the user's decision. Use a suitable advertised tool if available, or reply in text."
-			if o.noTools {
+			if r.opts.noTools {
 				text = "System: your call to " + strings.Join(r.declined, ", ") + " was declined automatically. " + noToolsNote
 			}
 			logf("acp %s: corrective prompt after declined %s", jsSlice(sess.id, 8), strings.Join(r.declined, ", "))
@@ -891,7 +915,11 @@ func (r *run) acpFinish(err string, res any) {
 	s := r.sink
 	r.sink = nil
 	if s != nil {
-		s.end(err, usage)
+		reason := "stop"
+		if err == "" && get(res, "stopReason") == "max_tokens" {
+			reason = "length"
+		}
+		s.endReason(err, usage, reason)
 	}
 	acpSweep()
 }
@@ -1052,6 +1080,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		delete(acpSess, sess.id)
 		delete(bridges, sess.bridge)
 		dropConv(o.key, sess.id)
+		logf("new session for %s: reason=session_reopen_failed", jsSlice(o.key, 8))
 		o.convID, o.prompt = "", o.fullPrompt
 		r.convID = ""
 		mu.Unlock()
@@ -1109,9 +1138,31 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	// Send client instructions in the prompt; reserve append for the bridge policy.
 	var found *conv
 	var delta []any
+	var hs []string
+	var tk string
 	if key != "" {
-		tk := toolsKey(tools)
-		found, delta = findConvIf(key, model, msgs, func(c *conv) bool { a := acpSess[c.id]; return a != nil && a.toolsKey == tk })
+		tk = toolsKey(tools)
+	}
+	ok := func(c *conv) bool { a := acpSess[c.id]; return a != nil && a.toolsKey == tk }
+	rejected := func(c *conv) string {
+		if acpSess[c.id] == nil {
+			return "session_lost"
+		}
+		if !ok(c) {
+			return "tools_changed"
+		}
+		return ""
+	}
+	if key != "" {
+		hs = make([]string, len(msgs))
+		for i, m := range msgs {
+			hs[i] = hashMsg(m)
+		}
+		found, delta = findConvHashed(key, model, msgs, hs, ok)
+	}
+	if found == nil {
+		reason, stored, prefix := noResumeReason(key, model, msgs, hs, sessions[key], rejected)
+		logf("new session for %s: reason=%s stored=%d prefix_matched=%d", jsSlice(key, 8), reason, stored, prefix)
 	}
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)

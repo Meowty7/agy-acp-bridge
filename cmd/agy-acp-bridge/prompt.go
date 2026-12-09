@@ -327,6 +327,8 @@ func sha(t string) string {
 
 func buildPrompt(messages []any, hasTools, intro bool) string {
 	var parts []string
+	parallelIDs := map[string]string{}
+	occurrences := map[string]int{}
 	if caveman != "" && intro {
 		parts = append(parts, "System: "+caveman)
 	}
@@ -352,6 +354,27 @@ func buildPrompt(messages []any, hasTools, intro bool) string {
 				parts = append(parts, "Assistant: "+content)
 			}
 			calls, _ := get(m, "tool_calls").([]any)
+			valid := len(calls) > 1
+			seen := map[string]bool{}
+			for _, call := range calls {
+				id, ok := get(call, "id").(string)
+				delete(parallelIDs, id)
+				if !ok || id == "" || seen[id] || !truthy(get(get(call, "function"), "name")) {
+					valid = false
+				}
+				seen[id] = true
+			}
+			if valid {
+				for _, call := range calls {
+					id := get(call, "id").(string)
+					occurrences[id]++
+					marker := "[call id: " + id
+					if occurrences[id] > 1 {
+						marker += "; occurrence: " + strconv.Itoa(occurrences[id])
+					}
+					parallelIDs[id] = marker + "]"
+				}
+			}
 			for _, tc := range calls {
 				fn := get(tc, "function")
 				args := get(fn, "arguments")
@@ -359,9 +382,16 @@ func buildPrompt(messages []any, hasTools, intro bool) string {
 				if truthy(args) {
 					a = toStr(args)
 				}
-				parts = append(parts, "Assistant called tool "+toStr(get(fn, "name"))+" with "+a)
+				line := "Assistant called tool " + toStr(get(fn, "name")) + " with " + a
+				if id, ok := get(tc, "id").(string); ok && parallelIDs[id] != "" {
+					line += " " + parallelIDs[id]
+				}
+				parts = append(parts, line)
 			}
 		case "tool":
+			if id, ok := get(m, "tool_call_id").(string); ok && parallelIDs[id] != "" {
+				content = parallelIDs[id] + " " + content
+			}
 			parts = append(parts, "Tool result: "+content)
 		}
 	}
