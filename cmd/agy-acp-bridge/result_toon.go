@@ -22,6 +22,7 @@ func (p *parked) formatResult(body obj, owner string) obj {
 		text := get(part, "text").(string)
 		original, suffix := text[:p.toonTextBytes], text[p.toonTextBytes:]
 		if encoded := toonToolResult(p.tool, original, len(suffix)); encoded != original {
+			logf("toon live json=%d toon=%d", len(original), len(encoded))
 			part.set("text", encoded+suffix)
 		}
 	}

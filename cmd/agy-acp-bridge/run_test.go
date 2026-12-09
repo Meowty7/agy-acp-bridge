@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +13,41 @@ import (
 
 	toon "github.com/toon-format/toon-go"
 )
+
+func TestTOONLiveLogging(t *testing.T) {
+	const rows = `[{"ticket_id":1,"assigned_department":"unique_secret_value"},{"ticket_id":2,"assigned_department":"support"},{"ticket_id":3,"assigned_department":"sales"}]`
+	const encoded = "TOON:\n[3]{assigned_department,ticket_id}:\n  unique_secret_value,1\n  support,2\n  sales,3"
+	for _, tc := range []struct {
+		name, allowed, input, want string
+	}{
+		{"converted", "lookup", rows, fmt.Sprintf("toon live json=%d toon=%d\n", len(rows), len(encoded))},
+		{"not convertible", "lookup", `[{"x":1},{"x":2}]`, ""},
+		{"disabled", "", rows, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGY_PROXY_TOON_TOOLS", tc.allowed)
+			var logs bytes.Buffer
+			logMu.Lock()
+			old := logOut
+			logOut = &logs
+			logMu.Unlock()
+			t.Cleanup(func() {
+				logMu.Lock()
+				logOut = old
+				logMu.Unlock()
+			})
+			p := &parked{tool: "lookup", toonTextBytes: len(tc.input)}
+			body := obj{{"result", obj{{"content", []any{obj{{"type", "text"}, {"text", tc.input}}}}}}}
+			p.formatResult(body, "test-session")
+			if got := logs.String(); got != tc.want {
+				t.Errorf("log = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(logs.String(), "unique_secret_value") {
+				t.Error("log contains result content")
+			}
+		})
+	}
+}
 
 func newTestRun() (*run, *sink) {
 	s := newSink(true, "id", 1, "m")
