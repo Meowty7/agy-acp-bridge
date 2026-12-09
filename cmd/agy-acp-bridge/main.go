@@ -768,6 +768,7 @@ func main() {
 	}
 	logf("agy-proxy listening on http://%s:%s", listenHost, jsNum(listenPort))
 	if acpMode {
+		sessionStore := startSessionStore(sessionFile())
 		host, port, _ := net.SplitHostPort(ln.Addr().String())
 		if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
 			host = "127.0.0.1"
@@ -788,6 +789,7 @@ func main() {
 		}
 		go func() { // stop agy and its relays before leaving
 			<-sig
+			sessionStore.stop()
 			acpShutdown()
 			os.Exit(0)
 		}()

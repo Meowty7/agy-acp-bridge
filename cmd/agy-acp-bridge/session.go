@@ -120,6 +120,7 @@ func commitConv(key, convID, model string, msgs []any, sys string) {
 		delete(sessions, sessionOrder[0])
 		sessionOrder = sessionOrder[1:]
 	}
+	scheduleSessionSave()
 }
 
 func dropConv(key, convID string) {
@@ -134,6 +135,7 @@ func dropConv(key, convID string) {
 	} else {
 		forgetKey(key)
 	}
+	scheduleSessionSave()
 }
 
 func forgetKey(key string) {
@@ -144,4 +146,5 @@ func forgetKey(key string) {
 			break
 		}
 	}
+	scheduleSessionSave()
 }

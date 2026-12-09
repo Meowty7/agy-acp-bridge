@@ -28,6 +28,7 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_ACP_BUILTINS` | `deny` | `deny` declines agy's own tools (shell, file edits); only reads of the session's own tool schemas and saved output are allowed. `allow` lets them run. This is a permission policy, not an OS sandbox. |
 | `AGY_PROXY_ACP_LEAN` | unset | Since v0.3.2, unset or empty selects lean with `AGY_PROXY_ACP_BUILTINS=deny` and standard ACP with `allow`. `0` forces standard; `1` forces lean, but errors with `allow`. |
 | `AGY_PROXY_ACP_SLOTS` | `16` | MCP server names (`ocb0`…) per `agy acp` process before it is replaced. |
+| `AGY_PROXY_SESSION_FILE` | `${XDG_CACHE_HOME:-~/.cache}/agy-proxy/acp-sessions.json` | ACP session resumption cache (mode 0600); `off` disables persistence. Contains IDs and hashes, not message content. |
 | `AGY_PROXY_ACP_TRIM` | `skills,mcp` | Shorten OpenCode's `<available_skills>` and `<mcp_instructions>` blocks to their names. `skills` or `mcp` alone, or `off`. |
 | `AGY_PROXY_ACP_HISTORY_IMAGE_THRESHOLD_BYTES` | `0` (off) | When a conversation is replayed in full and earlier images exceed this many base64 bytes, they are replaced by a placeholder. |
 | `AGY_PROXY_CALL_BATCH_MAX_MS` | `3000` | Keep a batch of tool calls open this long for calls agy has announced but not yet sent. `0` keeps only the 150 ms window. |

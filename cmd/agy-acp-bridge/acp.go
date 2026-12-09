@@ -1075,6 +1075,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		mu.Lock()
 		if err == nil {
 			sess.model = o.model
+			scheduleSessionSave()
 			mu.Unlock()
 			return sess, nil
 		}
@@ -1119,6 +1120,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 			}
 			mu.Lock()
 			sess.child, sess.model = c, o.model
+			scheduleSessionSave()
 			mu.Unlock()
 			return sess, nil
 		}
