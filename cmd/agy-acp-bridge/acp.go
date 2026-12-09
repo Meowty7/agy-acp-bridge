@@ -358,17 +358,17 @@ func (c *acpChild) onLine(line []byte) {
 func (c *acpChild) permission(p any) any {
 	sess := acpSess[toStr(get(p, "sessionId"))]
 	tc := get(p, "toolCall")
-	priming := sess != nil && sess.turn != nil && sess.turn.priming > 0 // context is loading: no tools yet
-	allow := sess != nil && sess.child == c && !priming && acpAllowed(sess, tc)
+	priming := sess != nil && sess.turn != nil && sess.turn.priming > 0
+	allow := sess != nil && sess.child == c && ((!priming && acpAllowed(sess, tc)) || (priming && ownMCPCall(sess, tc)))
 	if !allow && !priming && sess != nil && sess.turn != nil {
 		sess.turn.declined = append(sess.turn.declined, toStr(get(tc, "name")))
 		logf("acp %s declined %s", jsSlice(sess.id, 8), toStr(get(tc, "name")))
 	}
 	if sess != nil && sess.child == c && sess.turn != nil && !sess.turn.done {
-		// an allowed call of the session's own tool is on its way to /mcp (see callBatchMax)
+		// Loading calls receive a local response and must not hold a later batch.
 		if id, _ := get(tc, "toolCallId").(string); !allow {
 			sess.turn.settle(id)
-		} else if ownMCPCall(sess, tc) {
+		} else if !priming && ownMCPCall(sess, tc) {
 			sess.turn.announce(id)
 		}
 	}

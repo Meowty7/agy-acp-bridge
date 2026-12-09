@@ -600,13 +600,16 @@ func callTool(w http.ResponseWriter, r *http.Request, run *run, params, rpcID an
 	if run.acp && run.asess != nil {
 		owner = run.asess.id
 	}
-	run.arrived()
-	args = stripAgyArgs(run.tools, name, args)
 	if run.priming > 0 {
+		if run.acp && run.asess != nil {
+			logf("acp %s: call during context loading answered with the loading note", jsSlice(run.asess.id, 8))
+		}
 		mu.Unlock()
 		reply(obj{{"isError", true}, {"content", []any{obj{{"type", "text"}, {"text", primingNote}}}}})
 		return
 	}
+	run.arrived()
+	args = stripAgyArgs(run.tools, name, args)
 	if run.opts.noTools {
 		logf("run %s: %s call refused, the request forbids tools", run.name(), toStr(name))
 		mu.Unlock()

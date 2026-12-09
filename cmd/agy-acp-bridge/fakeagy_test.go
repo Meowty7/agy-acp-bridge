@@ -437,6 +437,9 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 					res[i] = "error:" + toStr(get(e, "message"))
 					return
 				}
+				if get(get(r, "result"), "isError") == true {
+					f.logLine("EV tool error " + name)
+				}
 				if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
 					res[i] = toStr(get(c[0], "text"))
 				}

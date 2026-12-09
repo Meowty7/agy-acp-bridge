@@ -123,7 +123,7 @@ var waitToolSpec = obj{{"name", waitTool},
 // in them is refused.
 var promptMax = int(envNum("AGY_PROXY_PROMPT_MAX", 180000))
 
-const primingNote = "The context is still being loaded and tools are not available yet. Reply with exactly: OK"
+const primingNote = "The context is still being loaded and tools are not available yet. This is not a user decision; tools will be available after loading. Reply with exactly: OK"
 
 // splitPrompt cuts text into parts of at most max bytes, at a paragraph break where there
 // is one in the second half of the part, else at a line break, else between characters.

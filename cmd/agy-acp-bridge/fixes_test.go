@@ -317,7 +317,7 @@ func TestSplitPromptCutsAtParagraphsAndLosesNothing(t *testing.T) {
 
 // agy drops what a turn's text has beyond 192 KB, without an error. A long history (a model
 // switch, a restart) goes in several turns: OpenCode sees only the answer to the last one,
-// and a tool call the model tries while the context loads reaches nobody.
+// and a tool call the model tries while the context loads receives only the loading note.
 func TestACPLongPromptGoesInSeveralTurns(t *testing.T) {
 	logs := captureLog(t)
 	e := startACP(t)
@@ -352,16 +352,36 @@ func TestACPLongPromptGoesInSeveralTurns(t *testing.T) {
 		}
 		at += i
 	}
-	if e.count("EV permission mcp_ocb0_alpha false") != 1 || e.count("EV calling alpha") != 0 {
-		t.Errorf("a call made while the context loads is declined:\n%s", strings.Join(e.lines(), "\n"))
+	if e.count("EV permission mcp_ocb0_alpha true") != 1 || e.count("EV calling alpha") != 1 ||
+		e.count("EV tool error alpha") != 1 || e.count("EV result alpha "+primingNote) != 1 {
+		t.Errorf("a call made while the context loads must receive the loading error:\n%s", strings.Join(e.lines(), "\n"))
 	}
-	if !strings.Contains(logs(), fmt.Sprintf("goes in %d turns", len(prompts))) || strings.Contains(logs(), "corrective prompt") {
+	if !strings.Contains(logs(), fmt.Sprintf("goes in %d turns", len(prompts))) || strings.Contains(logs(), "corrective prompt") ||
+		!strings.Contains(logs(), "call during context loading answered with the loading note") {
 		t.Errorf("log: %s", logs())
 	}
 	// the session is the conversation's from here on: the next request sends only what is new
 	r2 := parseReply(t, e.post("k", body("["+msgs+`,{"role":"assistant","content":"the answer"},`+um("MODE:echo <<again>>")+"]", toolsA)))
 	if r2.text != "again" || len(e.in("session/prompt")) != len(prompts)+1 || len(e.in("session/new")) != 1 {
 		t.Errorf("follow-up: %+v, %d prompts, %d sessions", r2, len(e.in("session/prompt")), len(e.in("session/new")))
+	}
+}
+
+func TestACPLoadingRejectsOtherTools(t *testing.T) {
+	for _, tc := range []struct{ mode, event string }{
+		{"builtin", "EV permission run_command false"},
+		{"global", "EV permission mcp_opencode_read false"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("AGY_PROXY_ACP_BUILTINS", "allow")
+			e := startACP(t)
+			promptMaxFor(t, 300)
+			msgs := um("MODE:"+tc.mode+" "+strings.Repeat("filler line of some length\n\n", 20)) + "," + um("MODE:echo <<done>>")
+			r := parseReply(t, e.post("k", body("["+msgs+"]", toolsA)))
+			if r.text != "done" || len(r.calls) != 0 || e.count(tc.event) != 1 {
+				t.Errorf("reply %+v, events:\n%s", r, strings.Join(e.lines(), "\n"))
+			}
+		})
 	}
 }
 
