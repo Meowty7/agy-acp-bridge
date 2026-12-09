@@ -202,7 +202,8 @@ type startOpts struct {
 	sink                                *sink
 	convID                              string
 	msgs                                []any
-	sysText                             string     // ACP: the system prompt and policy, sent as systemPrompt.append
+	sysText                             string // ACP: the system prompt and policy, sent as systemPrompt.append
+	refreshTools                        bool
 	noTools                             bool       // the request forbids tool calls: none goes to OpenCode
 	imgs                                []acpImage // ACP: images the prompts refer to
 }

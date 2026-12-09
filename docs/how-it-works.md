@@ -5,7 +5,9 @@
 In the default ACP mode, the bridge starts one `agy acp` process on first use and restarts it
 if it dies. Every conversation gets an ACP session. Clients send the full history on every request;
 the bridge matches the unchanged prefix and sends only the new messages to the existing session.
-An edited or shorter history, another model or another tool list starts a new session, primed
+In lean ACP, a changed tool list refreshes the existing session when possible; if refresh fails, the full history is replayed in a new session.
+
+An edited or shorter history, an incompatible model or, in standard ACP, another tool list starts a new session, primed
 with the full history. As an exception, switching between `gemini-4-*` models reuses the session
 with `session/set_model`; if that fails, the bridge starts a new session. Sessions are reopened
 with `session/resume`, then `session/load`. ACP session IDs and message hashes are cached

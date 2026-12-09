@@ -735,14 +735,52 @@ func (r *run) acpTurn() {
 		o.convID, o.prompt, r.convID = "", o.fullPrompt, ""
 	}
 	mu.Unlock()
-	c, slot, err := acpLease(o.convID, len(o.tools) > 0)
+	if o.refreshTools && opening != nil {
+		for {
+			mu.Lock()
+			b := opening.busy
+			if b != nil {
+				if t := opening.turn; t != nil && t != r && !t.done {
+					t.kill("replaced by a newer request")
+				}
+			}
+			mu.Unlock()
+			if b == nil {
+				break
+			}
+			select {
+			case <-b:
+			case <-time.After(15 * time.Second):
+				r.acpFail("the session is still busy with an earlier turn")
+				return
+			}
+		}
+	}
+	c, slot, err := acpLease(o.convID, len(o.tools) > 0, o.refreshTools)
 	if err != nil {
 		r.acpFail(err.Error())
 		return
 	}
-	defer func() { mu.Lock(); c.leases--; mu.Unlock() }()
+	defer func() {
+		if c != nil {
+			mu.Lock()
+			c.leases--
+			mu.Unlock()
+		}
+	}()
 	sess, err := acpOpen(r, c, slot)
-	if locked {
+	if errors.Is(err, errToolsRefresh) {
+		mu.Lock()
+		c.leases--
+		mu.Unlock()
+		c = nil
+		c, slot, err = acpLease("", len(o.tools) > 0, true)
+		if err == nil {
+			o.refreshTools = false
+			sess, err = acpOpen(r, c, slot)
+		}
+	}
+	if locked && !acpLean() {
 		opening.openMu.Unlock()
 		locked = false
 	}
@@ -783,6 +821,10 @@ func (r *run) acpTurn() {
 				return
 			}
 		}
+	}
+	if locked {
+		opening.openMu.Unlock()
+		locked = false
 	}
 	defer func() {
 		mu.Lock()
@@ -971,7 +1013,7 @@ func acpSweep() {
 // acpLease returns the live child, starting or replacing it when needed, counted as in
 // use. When the request needs a new server name it also hands one out; a session that is
 // open in the child already needs none.
-func acpLease(reuse string, needSlot bool) (*acpChild, string, error) {
+func acpLease(reuse string, needSlot, forceSlot bool) (*acpChild, string, error) {
 	for {
 		mu.Lock()
 		c := acpc
@@ -979,7 +1021,7 @@ func acpLease(reuse string, needSlot bool) (*acpChild, string, error) {
 			c = nil
 		}
 		if c != nil {
-			if s := acpSess[reuse]; reuse != "" && s != nil && s.child == c || !needSlot {
+			if s := acpSess[reuse]; !forceSlot && (reuse != "" && s != nil && s.child == c || !needSlot) {
 				c.leases++
 				mu.Unlock()
 				return c, "", nil
@@ -1053,6 +1095,8 @@ func acpSystemAppend(params obj, text string) obj {
 	return append(append(obj{}, params...), kv{"_meta", obj{{"antigravity", obj{{"systemPrompt", obj{{"append", text}}}}}}})
 }
 
+var errToolsRefresh = errors.New("tools refresh failed")
+
 // acpOpen returns the session this turn runs on, open in c: the one the matched
 // conversation holds (reopened with session/resume, then session/load, when its process
 // is gone), else a new one primed with the full history.
@@ -1064,7 +1108,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	}
 	mu.Lock()
 	sess := acpSess[o.convID]
-	if o.convID != "" && sess != nil && sess.child == c {
+	if o.convID != "" && sess != nil && sess.child == c && !o.refreshTools {
 		sess.users++
 		current := sess.model
 		mu.Unlock()
@@ -1109,7 +1153,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 			logf("acp %s: %s failed: %s", jsSlice(sess.id, 8), m, jsSlice(err.Error(), 120))
 		}
 		if err == nil {
-			if err = acpModel(c, sess, res, o.model); err != nil {
+			if err = acpModel(c, sess, res, o.model); err != nil && !o.refreshTools {
 				mu.Lock()
 				delete(acpSess, sess.id)
 				delete(bridges, sess.bridge)
@@ -1118,11 +1162,13 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 				go c.callT("session/close", obj{{"sessionId", sess.id}}, 10*time.Second)
 				return sess, err
 			}
-			mu.Lock()
-			sess.child, sess.model = c, o.model
-			scheduleSessionSave()
-			mu.Unlock()
-			return sess, nil
+			if err == nil {
+				mu.Lock()
+				sess.child, sess.model, sess.toolsKey = c, o.model, toolsKey(o.tools)
+				scheduleSessionSave()
+				mu.Unlock()
+				return sess, nil
+			}
 		}
 		// cannot be reopened: forget it and start over with the whole history
 		mu.Lock()
@@ -1130,10 +1176,17 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		delete(acpSess, sess.id)
 		delete(bridges, sess.bridge)
 		dropConv(o.key, sess.id)
-		logf("new session for %s: reason=session_reopen_failed", jsSlice(o.key, 8))
+		reason := "session_reopen_failed"
+		if o.refreshTools {
+			reason = "tools_refresh_failed"
+		}
+		logf("new session for %s: reason=%s", jsSlice(o.key, 8), reason)
 		o.convID, o.prompt = "", o.fullPrompt
 		r.convID = ""
 		mu.Unlock()
+		if o.refreshTools {
+			return nil, errToolsRefresh
+		}
 	} else {
 		mu.Unlock()
 	}
@@ -1193,6 +1246,7 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	sys := sha(sysNow)
 	// Send client instructions in the prompt; reserve append for the bridge policy.
 	var found *conv
+	refreshTools := false
 	var delta []any
 	var hs []string
 	var tk string
@@ -1220,6 +1274,13 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 				return c.model != model && strings.HasPrefix(c.model, "gemini-4-") && ok(c)
 			})
 		}
+		if found == nil && acpLean() {
+			found, delta = findConvAccepted(key, msgs, hs, func(c *conv) bool {
+				a := acpSess[c.id]
+				return a != nil && a.toolsKey != tk && (c.model == model || strings.HasPrefix(c.model, "gemini-4-") && strings.HasPrefix(model, "gemini-4-"))
+			})
+			refreshTools = found != nil
+		}
 	}
 	if found == nil {
 		reason, stored, prefix := noResumeReason(key, model, msgs, hs, sessions[key], rejected)
@@ -1227,12 +1288,16 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	}
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)
-	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
+	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
 	if acpLean() && len(tools) > 0 {
 		o.sysText += "\n\n" + leanToolGuide(tools)
 	}
 	if found != nil {
-		if found.model != model {
+		if refreshTools && found.model != model {
+			logf("resume %s conv=%s send=%d/%d tools refreshed model %s -> %s", key, jsSlice(found.id, 8), len(delta), len(msgs), found.model, model)
+		} else if refreshTools {
+			logf("resume %s conv=%s send=%d/%d tools refreshed", key, jsSlice(found.id, 8), len(delta), len(msgs))
+		} else if found.model != model {
 			logf("resume %s conv=%s send=%d/%d model %s -> %s", key, jsSlice(found.id, 8), len(delta), len(msgs), found.model, model)
 		} else {
 			logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))

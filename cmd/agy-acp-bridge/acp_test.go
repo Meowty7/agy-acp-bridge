@@ -369,13 +369,17 @@ func TestACPLeanAgentRestoresToolSchemaAfterChildExit(t *testing.T) {
 	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
 	u3 := um("other schema")
 	e.post("k", body("["+u1+","+a1+","+u2+","+am("two")+","+u3+"]", changed))
-	if len(e.in("session/new")) != 2 {
-		t.Error("a changed schema must start a fresh lean session")
+	if len(e.in("session/new")) != 1 || len(e.in("session/load")) != 2 {
+		t.Error("a changed schema must reload the existing lean session")
+	}
+	app := toStr(get(get(get(get(e.in("session/load")[1], "_meta"), "antigravity"), "systemPrompt"), "append"))
+	if !strings.Contains(app, `"x":{"type":"string"}`) {
+		t.Errorf("updated schema missing: %s", app)
 	}
 	newCatalog := strings.Replace(changed, `"description":"d"`, `"description":"new catalog"`, 1)
 	e.post("k", body("["+u1+","+a1+","+u2+","+am("two")+","+u3+","+am("ok")+","+um("other catalog")+"]", newCatalog))
-	if len(e.in("session/new")) != 3 {
-		t.Error("a changed tool description must start a fresh lean session")
+	if len(e.in("session/new")) != 1 || len(e.in("session/load")) != 3 {
+		t.Error("a changed tool description must reload the existing lean session")
 	}
 }
 
@@ -1230,5 +1234,159 @@ func TestACPManagedBridgeSurvivesClosedStderr(t *testing.T) {
 	in.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("want a clean exit on stdin EOF, got %v", err)
+	}
+}
+
+func TestACPLeanRefreshChangedTools(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
+	u1, a1 := um("MODE:echo <<one>>"), am("one")
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	e.post("k", body("["+u1+"]", toolsA))
+	r := parseReply(t, e.post("k", body("["+u1+","+a1+","+um("MODE:echo <<two>>")+"]", changed)))
+	if r.text != "two" || len(e.in("session/new")) != 1 || len(e.in("session/resume")) != 1 {
+		t.Fatalf("refresh: response=%q new=%d resume=%d", r.text, len(e.in("session/new")), len(e.in("session/resume")))
+	}
+	p := e.in("session/resume")[0]
+	if get(p, "sessionId") != "fake-1" {
+		t.Errorf("wrong session: %v", p)
+	}
+	first := get(get(e.in("session/new")[0], "mcpServers").([]any)[0], "name")
+	next := get(get(p, "mcpServers").([]any)[0], "name")
+	if first == next {
+		t.Errorf("slot reused: %v", next)
+	}
+	app := toStr(get(get(get(get(p, "_meta"), "antigravity"), "systemPrompt"), "append"))
+	if !strings.Contains(app, `"x":{"type":"string"}`) || !strings.Contains(app, "Use only the MCP server named "+strconv.Quote(toStr(next))) {
+		t.Errorf("append: %s", app)
+	}
+	if texts := promptTexts(e); len(texts) != 2 || strings.Contains(texts[1], "Assistant: one") {
+		t.Errorf("delta: %v", texts)
+	}
+}
+
+func TestACPLeanRefreshNewToolRelay(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_LAZY_TOOLS", "1")
+	u1 := um("MODE:echo <<one>>")
+	e.post("k", body("["+u1+"]", toolsA))
+	changed := strings.Replace(toolsA, `"alpha"`, `"beta"`, 1)
+	u2 := um("MODE:tool <<beta|{}>>")
+	history := "[" + u1 + "," + am("one") + "," + u2 + "]"
+	r := parseReply(t, e.post("k", body(history, changed)))
+	if len(e.in("session/new")) != 1 || len(e.in("session/resume")) != 1 {
+		t.Fatalf("new=%d resume=%d", len(e.in("session/new")), len(e.in("session/resume")))
+	}
+	if len(r.calls) != 1 || r.calls[0].name != "beta" {
+		t.Fatalf("calls: %+v", r.calls)
+	}
+	history = "[" + u1 + "," + am("one") + "," + u2 + "," + assistantCalls(r.calls) + "," + toolJSON(r.calls[0].id, "relay-ok") + "]"
+	r = parseReply(t, e.post("k", body(history, changed)))
+	if r.text != "[relay-ok]" {
+		t.Errorf("result: %+v", r)
+	}
+}
+
+func TestACPLeanRefreshFailureReplays(t *testing.T) {
+	logs := captureLog(t)
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_RESUME_FAIL", "all")
+	u1 := um("first")
+	e.post("k", body("["+u1+"]", toolsA))
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	e.post("k", body("["+u1+","+am("ok")+","+um("second")+"]", changed))
+	if len(e.in("session/new")) != 2 || len(e.in("session/resume")) != 1 || len(e.in("session/load")) != 1 {
+		t.Fatalf("new=%d resume=%d load=%d", len(e.in("session/new")), len(e.in("session/resume")), len(e.in("session/load")))
+	}
+	resumedServer := get(e.in("session/resume")[0], "mcpServers").([]any)[0]
+	newServer := get(e.in("session/new")[1], "mcpServers").([]any)[0]
+	if get(resumedServer, "name") == get(newServer, "name") {
+		t.Errorf("fallback reused slot: %s / %s", stringify(resumedServer), stringify(newServer))
+	}
+	if !strings.Contains(logs(), "reason=tools_refresh_failed") {
+		t.Errorf("logs: %s", logs())
+	}
+	if texts := promptTexts(e); len(texts) != 2 || !strings.Contains(texts[1], "User: first\n\nAssistant: ok\n\nUser: second") {
+		t.Errorf("prompt: %v", texts)
+	}
+}
+
+func TestACPLeanRefreshRejectsOldRelay(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_LAZY_TOOLS", "1")
+	u1 := um("first")
+	e.post("k", body("["+u1+"]", toolsA))
+	srv := get(e.in("session/new")[0], "mcpServers").([]any)[0]
+	var oldID string
+	for _, kv := range get(srv, "env").([]any) {
+		if get(kv, "name") == "AGY_BRIDGE_ID" {
+			oldID = toStr(get(kv, "value"))
+		}
+	}
+	changed := strings.Replace(toolsA, `"alpha"`, `"beta"`, 1)
+	r := parseReply(t, e.post("k", body("["+u1+","+am("ok")+","+um("MODE:tool OLD_SLOT:ocb0 <<beta|{}>>")+"]", changed)))
+	if len(e.in("session/new")) != 1 || len(e.in("session/resume")) != 1 {
+		t.Fatalf("refresh missing")
+	}
+	if len(r.calls) != 0 || r.text != "[rejected]" || e.count("EV calling beta") != 0 {
+		t.Errorf("old slot accepted: %+v", r)
+	}
+	code, _, _ := do(t, e.ts, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Authorization", "Bearer tok", "X-Agy-Bridge", oldID)
+	if code != http.StatusNotFound {
+		t.Errorf("old bridge status %d", code)
+	}
+}
+
+func TestACPLeanRefreshModelFailureFallsBack(t *testing.T) {
+	logs := captureLog(t)
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_SET_MODEL_FAIL_FOR", "gemini-4-hydrogen-low")
+	u1 := um("first")
+	e.post("k", body("["+u1+"]", toolsA))
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	req := body("["+u1+","+am("ok")+","+um("second")+"]", changed)
+	req = strings.Replace(req, `{"stream":true`, `{"model":"gemini-4-hydrogen-low","stream":true`, 1)
+	e.post("k", req)
+	if len(e.in("session/new")) != 2 || !strings.Contains(logs(), "reason=tools_refresh_failed") {
+		t.Errorf("expected fallback after model failure: new=%d logs=%s", len(e.in("session/new")), logs())
+	}
+}
+
+func TestACPLeanChangedToolsStillResumeWaiting(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
+	u := um("MODE:tool <<alpha|{}>>")
+	first := parseReply(t, e.post("k", body("["+u+"]", toolsA)))
+	if len(first.calls) != 1 {
+		t.Fatalf("calls: %+v", first)
+	}
+	changed := strings.Replace(toolsA, `"alpha"`, `"beta"`, 1)
+	history := "[" + u + "," + assistantCalls(first.calls) + "," + toolJSON(first.calls[0].id, "old-result") + "]"
+	reply := parseReply(t, e.post("k", body(history, changed)))
+	if reply.text != "[old-result]" || len(e.in("session/resume")) != 0 || len(e.in("session/new")) != 1 {
+		t.Errorf("waiting turn was not resumed: %+v", reply)
+	}
+}
+
+func TestACPLeanRefreshFallbackExhaustsSlots(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1", "FAKE_RESUME_FAIL", "all")
+	acpSlots = 2
+	u := um("first")
+	e.post("k", body("["+u+"]", toolsA))
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	r := parseReply(t, e.post("k", body("["+u+","+am("ok")+","+um("second")+"]", changed)))
+	if r.text != "ok" || e.count("EV start") != 2 || len(e.in("session/new")) != 2 || len(e.in("session/resume")) != 1 {
+		t.Errorf("fallback with slot exhaustion: %+v, starts=%d", r, e.count("EV start"))
+	}
+}
+
+func TestACPLeanRefreshAfterChildExit(t *testing.T) {
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
+	u1 := um("first")
+	e.post("k", body("["+u1+"]", toolsA))
+	e.post("k", body("["+u1+","+am("ok")+","+um("MODE:die")+"]", toolsA))
+	changed := strings.Replace(toolsA, `"number"`, `"string"`, 1)
+	u2 := um("second")
+	r := parseReply(t, e.post("k", body("["+u1+","+am("ok")+","+u2+"]", changed)))
+	if r.text != "ok" || len(e.in("session/new")) != 1 || len(e.in("session/resume")) != 1 {
+		t.Fatalf("reopen refresh: %+v new=%d resume=%d", r, len(e.in("session/new")), len(e.in("session/resume")))
+	}
+	e.post("k", body("["+u1+","+am("ok")+","+u2+","+am("ok")+","+um("third")+"]", changed))
+	if len(e.in("session/resume")) != 1 || len(e.in("session/new")) != 1 {
+		t.Errorf("updated tools key was not retained")
 	}
 }

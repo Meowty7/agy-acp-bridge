@@ -409,7 +409,11 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 			tc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", tcID}, {"name", full}, {"status", "pending"}, {"kind", "other"}, {"rawInput", mustParseAny(args)}}
 			if os.Getenv("FAKE_LAZY_TOOLS") == "1" {
 				tc.set("name", "call_mcp_tool")
-				tc.set("rawInput", obj{{"ServerName", s.slot}, {"ToolName", name}, {"Arguments", mustParseAny(args)}})
+				server := s.slot
+				if strings.Contains(text, "OLD_SLOT:ocb0") {
+					server = "ocb0"
+				}
+				tc.set("rawInput", obj{{"ServerName", server}, {"ToolName", name}, {"Arguments", mustParseAny(args)}})
 			}
 			f.update(s.id, tc)
 			wg.Add(1)
