@@ -642,7 +642,8 @@ func (r *run) toolUpdate(sess *asess, u any) {
 
 // ---- usage ----
 
-// acpUsage is the usage of the response that is ending. It reports context occupancy, not
+// acpUsage estimates the context occupancy of the response that is ending; actual consumption
+// reported by agy is logged separately as `agy usage`. It reports context occupancy, not
 // turn totals: `used` is the latest usage_update, the tokens in the context now, also for a
 // response that ends in tool_calls (session/prompt has not returned then). It is split so
 // that prompt_tokens + completion_tokens == used:
@@ -814,7 +815,17 @@ func (r *run) acpTurn() {
 		if stopped { // stopped while the prompt was being written
 			c.notify("session/cancel", obj{{"sessionId", sess.id}})
 		}
-		return <-ch, true
+		res := <-ch
+		mu.Lock()
+		if u := get(res.result, "usage"); !nullish(u) && !r.done {
+			r.agyPrompts++
+			r.agyInput += num0(get(u, "inputTokens"))
+			r.agyCached += num0(get(u, "cachedReadTokens"))
+			r.agyOutput += num0(get(u, "outputTokens"))
+			r.agyThought += num0(get(u, "thoughtTokens"))
+		}
+		mu.Unlock()
+		return res, true
 	}
 
 	// a prompt longer than agy keeps goes in several turns; all but the last only load context
@@ -907,6 +918,7 @@ func (r *run) acpFinish(err string, res any) {
 		commitConv(o.key, r.asess.id, o.model, r.msgs, o.sys)
 	}
 	usage := r.usageNow()
+	r.logAgyUsage()
 	if r.asess != nil { // numbers, 0 where agy reported none
 		u := get(res, "usage")
 		n := func(k string) string { return jsNum(num0(get(u, k))) }
@@ -923,6 +935,14 @@ func (r *run) acpFinish(err string, res any) {
 		s.endReason(err, usage, reason)
 	}
 	acpSweep()
+}
+
+// logAgyUsage reports completed prompt results; mu must be held.
+func (r *run) logAgyUsage() {
+	if r.agyPrompts > 0 {
+		logf("agy usage %s prompts=%d in=%s cached=%s out=%s thought=%s", r.opts.model, r.agyPrompts,
+			jsNum(r.agyInput), jsNum(r.agyCached), jsNum(r.agyOutput), jsNum(r.agyThought))
+	}
 }
 
 // acpSweep forgets sessions no conversation refers to any more (mu held): they can

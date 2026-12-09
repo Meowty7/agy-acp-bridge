@@ -546,6 +546,10 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		f.reply(id, obj{{"stopReason", stop}})
 		return
 	}
+	if os.Getenv("FAKE_PROMPT_USAGE") == "1" {
+		f.reply(id, obj{{"stopReason", stop}, {"usage", obj{{"inputTokens", 100 * n}, {"outputTokens", 10 * n}, {"cachedReadTokens", 50 * n}, {"cachedWriteTokens", 7 * n}, {"thoughtTokens", 3 * n}, {"totalTokens", 160 * n}}}})
+		return
+	}
 	f.reply(id, obj{{"stopReason", stop}, {"usage", obj{{"inputTokens", 100 * n}, {"outputTokens", 10}, {"cachedReadTokens", 50}, {"cachedWriteTokens", 0}, {"thoughtTokens", 0}, {"totalTokens", 160 * n}}}})
 }
 

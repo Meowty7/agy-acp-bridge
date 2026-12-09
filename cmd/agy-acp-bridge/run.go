@@ -231,21 +231,23 @@ type run struct {
 	readStreak int
 
 	// ACP backend only (see acp.go): a run is one turn on an ACP session, no process.
-	acp        bool
-	asess      *asess
-	usageFn    func() any // usage of the response being ended; called once per response
-	promptSent bool       // session/prompt has been written, so session/cancel can follow it
-	ctxUsed    float64    // latest usage_update: tokens in context, and the window size
-	ctxSize    float64
-	outBytes   int // bytes of message and reasoning text sent in this response
-	sawText    bool
-	held       string // message text not yet released: it may be agy reporting an API error
-	textOpen   bool   // the text is real: no more holding back
-	declined   []string
-	shown      map[string]bool
-	expect     []expected      // own calls agy announced that have not reached /mcp yet
-	seenCalls  map[string]bool // every ACP tool call id announced in this turn
-	batchStart time.Time       // when the first call of the open batch arrived
+	acp                                        bool
+	asess                                      *asess
+	usageFn                                    func() any // usage of the response being ended; called once per response
+	promptSent                                 bool       // session/prompt has been written, so session/cancel can follow it
+	ctxUsed                                    float64    // latest usage_update: tokens in context, and the window size
+	ctxSize                                    float64
+	agyPrompts                                 int
+	agyInput, agyCached, agyOutput, agyThought float64
+	outBytes                                   int // bytes of message and reasoning text sent in this response
+	sawText                                    bool
+	held                                       string // message text not yet released: it may be agy reporting an API error
+	textOpen                                   bool   // the text is real: no more holding back
+	declined                                   []string
+	shown                                      map[string]bool
+	expect                                     []expected      // own calls agy announced that have not reached /mcp yet
+	seenCalls                                  map[string]bool // every ACP tool call id announced in this turn
+	batchStart                                 time.Time       // when the first call of the open batch arrived
 
 	priming int // turns that only load context still to go (see promptMax): nothing they produce counts
 
@@ -403,6 +405,7 @@ func (r *run) kill(why string) {
 	if r.acp {
 		r.releaseParked()
 		r.cancelPrompt()
+		r.logAgyUsage()
 	}
 	s := r.sink
 	r.sink = nil
