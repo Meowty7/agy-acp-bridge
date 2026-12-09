@@ -17,7 +17,7 @@ Ambas opciones requieren la CLI oficial `agy`, autenticada y en el `PATH`.
 El plugin requiere además OpenCode V2, Git en el `PATH` y acceso a GitHub para la URL `github:`.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode"
 ```
 
 Para instalarlo solo en un proyecto, consulta la [configuración del plugin por proyecto](docs/configuration.md#install-and-run).

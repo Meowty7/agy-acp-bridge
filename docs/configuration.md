@@ -62,7 +62,7 @@ that project's `opencode.json`:
 
 ```json
 {
-  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode"]
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode"]
 }
 ```
 
@@ -133,7 +133,7 @@ from a fixed pool and can collide even when the bridges use different ports.
 
 ## Testing lean with the plugin
 
-The v0.3.2 plugin downloads the matching bridge binary and starts it in lean ACP by default.
+The plugin downloads the matching bridge binary and, since v0.3.2, starts it in lean ACP by default.
 If OpenCode reuses an already-running bridge, upgrade that bridge separately to use lean.
 To compare lean with standard using the released binary, restart the bridge with
 `AGY_PROXY_ACP_LEAN=0` for standard or `AGY_PROXY_ACP_LEAN=1` for lean.
@@ -146,7 +146,7 @@ Use a free plugin port to start this binary instead of reusing a bridge. For exa
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.1::path:opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode",
       "options": {
         "port": 8791,
         "providerID": "antigravity-lean-test"
