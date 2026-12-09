@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,10 +24,7 @@ func leanWorkspace() (string, error) {
 	dir := filepath.Join(root, ".agents", "agents")
 	var agent strings.Builder
 	agent.WriteString("---\nname: " + leanAgentName + "\ndescription: Assistant using client tools\n" +
-		"mainAgent: true\nsubagent: false\ntools: []\nmcpServers:\n")
-	for i := 0; i < acpSlots; i++ {
-		fmt.Fprintf(&agent, "  - name: ocb%d\n", i)
-	}
+		"mainAgent: true\nsubagent: false\ntools: []\n")
 	agent.WriteString("---\n\nFollow the client's instructions and the conversation.\n")
 	if err = os.MkdirAll(dir, 0o700); err == nil {
 		err = os.WriteFile(filepath.Join(dir, leanAgentName+".md"), []byte(agent.String()), 0o600)

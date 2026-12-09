@@ -148,7 +148,7 @@ func fakeAgy() {
 	for i, arg := range os.Args[:len(os.Args)-1] {
 		if arg == "--agent" {
 			agent, _ := os.ReadFile(filepath.Join(".agents", "agents", os.Args[i+1]+".md"))
-			if strings.Contains(string(agent), "tools: []") && strings.Contains(string(agent), "name: ocb0") {
+			if strings.Contains(string(agent), "tools: []") && !strings.Contains(string(agent), "mcpServers:") {
 				f.logLine("EV lean agent")
 			}
 		}

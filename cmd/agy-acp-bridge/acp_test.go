@@ -267,6 +267,31 @@ func TestACPToolRoundTripThroughTheRelay(t *testing.T) {
 	}
 }
 
+func TestACPLeanAgentHasNoPlaceholderServers(t *testing.T) {
+	dir, err := leanWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	agent, err := os.ReadFile(filepath.Join(dir, ".agents", "agents", leanAgentName+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agent), "tools: []\n") || strings.Contains(string(agent), "mcpServers:") {
+		t.Errorf("lean agent must disable builtins without placeholder servers: %s", agent)
+	}
+	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
+	e.post("k", body("["+um("hello")+"]", toolsA))
+	ns := e.in("session/new")
+	if len(ns) != 1 {
+		t.Fatalf("session/new: %v", ns)
+	}
+	servers, ok := get(ns[0], "mcpServers").([]any)
+	if !ok || len(servers) != 1 || get(servers[0], "name") != "ocb0" || get(servers[0], "command") != exePath() || stringify(get(servers[0], "args")) != `["mcp-stdio"]` || len(get(servers[0], "env").([]any)) != 3 {
+		t.Fatalf("ACP server spec: %v", get(ns[0], "mcpServers"))
+	}
+}
+
 func TestACPConcurrentSessionsDoNotCrossTheirToolCalls(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		checkACPConcurrentTools(t, false)

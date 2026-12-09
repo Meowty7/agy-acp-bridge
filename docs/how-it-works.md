@@ -14,6 +14,7 @@ calls tools lazily through `call_mcp_tool` with `ServerName` and `ToolName` fiel
 still receives `tool_calls`. The client's system prompt goes in the first prompt of the dialogue,
 not in `_meta.antigravity.systemPrompt.append`, which avoids sending long client text through
 `append`. Lean adds the schemas and that session's own MCP server name to `append`.
+Lean supplies MCP server specs only through ACP, avoiding name-only placeholders that occupy slots.
 
 ## Tool relay
 
