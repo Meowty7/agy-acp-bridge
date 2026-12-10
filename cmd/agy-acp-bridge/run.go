@@ -205,6 +205,7 @@ type startOpts struct {
 	sysText                                      string // ACP: the system prompt and policy, sent as systemPrompt.append
 	refreshTools                                 bool
 	noTools                                      bool       // the request forbids tool calls: none goes to OpenCode
+	summaryRequest                               bool       // OpenCode summary request: answered in session, not committed
 	imgs                                         []acpImage // ACP: images the prompts refer to
 }
 
@@ -575,8 +576,12 @@ func (r *run) finish(err string, usage any) {
 		return
 	}
 	if err == "" && o.key != "" && r.convID != "" {
-		commitConv(o.key, r.convID, o.model, r.msgs, o.sys)
-		rememberSys(o.sys, o.sysBody)
+		if o.summaryRequest {
+			logf("summary request answered on conv %s, not committed", jsSlice(r.convID, 8))
+		} else {
+			commitConv(o.key, r.convID, o.model, r.msgs, o.sys)
+			rememberSys(o.sys, o.sysBody)
+		}
 	}
 	for _, p := range r.awaiting {
 		delete(runsByCall, p.id)

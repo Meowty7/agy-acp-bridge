@@ -389,8 +389,9 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 		}
 	}
 	noTools := noToolsForRequest(payload, messages, len(tools) > 0)
+	summaryRequest := noToolsAsked(messages)
 	if acpMode {
-		acpDispatch(messages, tools, model, key, s, noTools)
+		acpDispatch(messages, tools, model, key, s, noTools, summaryRequest)
 		return
 	}
 	msgs := plain(messages)
@@ -405,7 +406,7 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	}
 	sysNow := sysText(messages)
 	sys := sha(sysNow)
-	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, fullPrompt: fullPrompt, sys: sys, sysBody: sysNow, prompt: fullPrompt}
+	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, fullPrompt: fullPrompt, sys: sys, sysBody: sysNow, prompt: fullPrompt, summaryRequest: summaryRequest}
 	if found != nil {
 		o.convID = found.id
 		o.prompt = resumePrompt(found, sys, sysNow, delta)

@@ -987,7 +987,7 @@ func (r *run) acpTurn() {
 					sess.compactPending = false
 					logf("acp %s after compaction ctx=%s", jsSlice(sess.id, 8), jsNum(r.ctxUsed))
 				}
-				if !o.noTools && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
+				if !o.noTools && !o.summaryRequest && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
 					if threshold := acpCompactAt(); shouldCompact(sess, r.ctxUsed, threshold) {
 						busyTransferred = true
 						sess.turn = nil
@@ -1006,10 +1006,10 @@ func (r *run) acpTurn() {
 	}
 }
 
-// awaitBusy waits for sess.busy to clear (killing an earlier turn unless compacting).
+// awaitBusy waits for sess.busy to clear (killing an earlier turn unless compacting or a summary request).
 // Caller must hold mu; awaitBusy always unlocks mu before waiting.
 func (r *run) awaitBusy(sess *asess, b chan struct{}, compacting, logStop bool) bool {
-	if !compacting {
+	if !compacting && !r.opts.summaryRequest {
 		// an earlier turn still holds the session (parked on tool results OpenCode never
 		// sent, or returning after a cancel): stop it, like an abandoned print-mode run
 		if t := sess.turn; t != nil && t != r && !t.done {
@@ -1021,7 +1021,7 @@ func (r *run) awaitBusy(sess *asess, b chan struct{}, compacting, logStop bool) 
 	}
 	mu.Unlock()
 	wait := acpBusyTimeout
-	if compacting {
+	if compacting || r.opts.summaryRequest {
 		wait = acpCompactTimeout
 	}
 	timer := time.NewTimer(wait)
@@ -1109,8 +1109,12 @@ func (r *run) acpFinish(err string, res any) {
 	r.releaseParked()
 	o := r.opts
 	if err == "" && o.key != "" && r.asess != nil {
-		commitConv(o.key, r.asess.id, o.model, r.msgs, o.sys)
-		rememberSys(o.sys, o.sysBody)
+		if o.summaryRequest {
+			logf("summary request answered on conv %s, not committed", jsSlice(r.asess.id, 8))
+		} else {
+			commitConv(o.key, r.asess.id, o.model, r.msgs, o.sys)
+			rememberSys(o.sys, o.sysBody)
+		}
 	}
 	usage := r.usageNow()
 	r.logAgyUsage()
@@ -1390,7 +1394,7 @@ func acpModel(c *acpChild, sess *asess, opened any, model string) error {
 
 // acpDispatch starts the turn for a new request (mu held), the ACP counterpart of the end
 // of dispatchChat. The system prompt goes to agy once, in the session's first prompt.
-func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTools bool) {
+func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTools, summaryRequest bool) {
 	messages = trimSystem(messages) // before sysText: matching and change detection see the trimmed text
 	msgs := plain(messages)
 	var imgs []acpImage
@@ -1442,7 +1446,7 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	}
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)
-	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, sysBody: sysNow, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
+	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, sysBody: sysNow, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0), summaryRequest: summaryRequest}
 	if acpLean() && len(tools) > 0 {
 		o.sysText += "\n\n" + leanToolGuide(tools)
 	}
