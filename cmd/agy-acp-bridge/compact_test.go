@@ -579,3 +579,132 @@ func countCompactPrompts(e *acpEnv) int {
 	}
 	return n
 }
+
+func waitFakeEvent(t *testing.T, e *acpEnv, sub string) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		for _, l := range e.lines() {
+			if strings.Contains(l, sub) {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for fake event %q in:\n%s", sub, strings.Join(e.lines(), "\n"))
+}
+
+func TestACPCompactGate(t *testing.T) {
+	const unavailLine = "acp fake-1 compaction unavailable: agy does not offer /compact for this agent\n"
+
+	// (a) Without "compact" offered, reaching threshold sends no /compact and logs unavailable once across turns.
+	t.Run("without compact offered logs once and sends no compact", func(t *testing.T) {
+		const secret = "NO_COMPACT_SECRET_77"
+		logs := captureLog(t)
+		e := startACP(t, "AGY_PROXY_COMPACT_AT", "1000", "FAKE_OMIT_COMPACT", "1")
+
+		u1 := um("MODE:echo <<" + secret + ">> USED:1200")
+		r1 := parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+"]", ""))
+		if r1.text != secret {
+			t.Fatalf("t1 reply: %+v", r1)
+		}
+		waitLogSub(t, logs, unavailLine)
+
+		u2 := um("MODE:echo <<t2>> USED:1500")
+		r2 := parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am(secret)+","+u2+"]", ""))
+		if r2.text != "t2" {
+			t.Fatalf("t2 reply: %+v", r2)
+		}
+
+		u3 := um("MODE:echo <<t3>> USED:2000")
+		r3 := parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am(secret)+","+u2+","+am("t2")+","+u3+"]", ""))
+		if r3.text != "t3" {
+			t.Fatalf("t3 reply: %+v", r3)
+		}
+
+		time.Sleep(100 * time.Millisecond)
+		if got := countCompactPrompts(e); got != 0 {
+			t.Fatalf("expected 0 /compact prompts, got %d: %q", got, promptTexts(e))
+		}
+		out := logs()
+		if got := strings.Count(out, unavailLine); got != 1 {
+			t.Fatalf("expected unavailable log once, got %d:\n%s", got, out)
+		}
+		if strings.Contains(out, secret) {
+			t.Fatalf("logs leaked message content:\n%s", out)
+		}
+	})
+
+	// Session that never received available_commands_update counts as not offered.
+	t.Run("no available_commands_update counts as not offered", func(t *testing.T) {
+		logs := captureLog(t)
+		e := startACP(t, "AGY_PROXY_COMPACT_AT", "1000", "FAKE_NO_COMMANDS_UPDATE", "1")
+
+		u1 := um("MODE:echo <<t1>> USED:1200")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+"]", ""))
+		waitLogSub(t, logs, unavailLine)
+
+		time.Sleep(100 * time.Millisecond)
+		if got := countCompactPrompts(e); got != 0 {
+			t.Fatalf("expected 0 /compact prompts, got %d: %q", got, promptTexts(e))
+		}
+	})
+
+	// (b) An update received while no turn is running is honored.
+	t.Run("update between turns is honored", func(t *testing.T) {
+		logs := captureLog(t)
+		cmdq := filepath.Join(t.TempDir(), "cmdq")
+		e := startACP(t, "AGY_PROXY_COMPACT_AT", "1000", "FAKE_OMIT_COMPACT", "1", "FAKE_CMD_QUEUE", cmdq)
+
+		u1 := um("MODE:echo <<t1>> USED:1200")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+"]", ""))
+		waitLogSub(t, logs, unavailLine)
+		if got := countCompactPrompts(e); got != 0 {
+			t.Fatalf("expected 0 /compact before update, got %d", got)
+		}
+
+		// No turn is running now; send available_commands_update offering "compact".
+		if err := os.WriteFile(cmdq, []byte("fake-1:plan,compact\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		waitFakeEvent(t, e, "EV cmd_update fake-1 plan,compact")
+		time.Sleep(50 * time.Millisecond)
+
+		u2 := um("MODE:echo <<t2>> USED:1200")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am("t1")+","+u2+"]", ""))
+		waitCompactPrompts(t, e, 1)
+		waitLogSub(t, logs, "acp fake-1 compacted ")
+	})
+
+	// (c) A later update that removes "compact" stops compaction.
+	t.Run("later update removing compact stops compaction", func(t *testing.T) {
+		logs := captureLog(t)
+		e := startACP(t, "AGY_PROXY_COMPACT_AT", "1000")
+
+		u1 := um("MODE:echo <<t1>> USED:1200")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+"]", ""))
+		waitCompactPrompts(t, e, 1)
+		waitLogSub(t, logs, "acp fake-1 compacted ")
+
+		// Turn 2 measures postCompact=200.
+		u2 := um("MODE:echo <<t2>> USED:200")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am("t1")+","+u2+"]", ""))
+		waitLogSub(t, logs, "acp fake-1 after compaction ctx=200\n")
+
+		// Turn 3 removes "compact" mid-turn while exceeding threshold and cooldown.
+		u3 := um("MODE:echo <<t3>> USED:1200 CMDS:plan")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am("t1")+","+u2+","+am("t2")+","+u3+"]", ""))
+		waitLogSub(t, logs, unavailLine)
+
+		// Turn 4 still has no "compact" offered: stays stopped and does not repeat unavailable log.
+		u4 := um("MODE:echo <<t4>> USED:1500")
+		parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am("t1")+","+u2+","+am("t2")+","+u3+","+am("t3")+","+u4+"]", ""))
+
+		time.Sleep(100 * time.Millisecond)
+		if got := countCompactPrompts(e); got != 1 {
+			t.Fatalf("expected still 1 /compact after removal, got %d: %q", got, promptTexts(e))
+		}
+		if got := strings.Count(logs(), unavailLine); got != 1 {
+			t.Fatalf("expected unavailable log once, got %d:\n%s", got, logs())
+		}
+	})
+}

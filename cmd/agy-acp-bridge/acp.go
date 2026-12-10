@@ -115,37 +115,40 @@ type rpcRes struct {
 }
 
 type acpChild struct {
-	cmd    *exec.Cmd
-	pid    int
-	kill   func()
-	in     io.WriteCloser
-	wmu    sync.Mutex
-	nextID int
-	pend   map[int]chan rpcRes
-	slots  int // names handed out so far
-	leases int // requests using this child
-	dead   bool
-	exited chan struct{}
-	stderr []byte
+	cmd        *exec.Cmd
+	pid        int
+	kill       func()
+	in         io.WriteCloser
+	wmu        sync.Mutex
+	nextID     int
+	pend       map[int]chan rpcRes
+	slots      int // names handed out so far
+	leases     int // requests using this child
+	dead       bool
+	exited     chan struct{}
+	stderr     []byte
+	compactCmd map[string]bool // latest available_commands_update per sessionId; guarded by mu
 }
 
 // asess is an ACP session as the proxy knows it. It outlives the child it was opened in.
 type asess struct {
-	openMu         sync.Mutex // serializes reopening this session, without blocking other sessions
-	id             string
-	child          *acpChild // the process it is open in
-	slot           string    // its MCP server name there; "" without tools
-	bridge         string    // unguessable; how /mcp finds this session
-	tools          []any
-	toolsKey       string
-	model          string        // last confirmed model, guarded by mu
-	turn           *run          // the turn in progress
-	busy           chan struct{} // closed when the outstanding session/prompt has returned
-	compacting     bool          // background /compact prompt in progress; guarded by mu
-	compactPending bool          // next clean turn measures postCompact; guarded by mu
-	postCompact    float64       // ctxUsed measured on first clean turn after compaction; guarded by mu
-	users          int           // requests holding the session
-	lastUsed       float64       // context size at the end of its previous response
+	openMu                   sync.Mutex // serializes reopening this session, without blocking other sessions
+	id                       string
+	child                    *acpChild // the process it is open in
+	slot                     string    // its MCP server name there; "" without tools
+	bridge                   string    // unguessable; how /mcp finds this session
+	tools                    []any
+	toolsKey                 string
+	model                    string        // last confirmed model, guarded by mu
+	turn                     *run          // the turn in progress
+	busy                     chan struct{} // closed when the outstanding session/prompt has returned
+	compacting               bool          // background /compact prompt in progress; guarded by mu
+	compactPending           bool          // next clean turn measures postCompact; guarded by mu
+	compactOffered           bool          // agy offered /compact via available_commands_update; guarded by mu
+	compactUnavailableLogged bool          // logged unavailability once for this session; guarded by mu
+	postCompact              float64       // ctxUsed measured on first clean turn after compaction; guarded by mu
+	users                    int           // requests holding the session
+	lastUsed                 float64       // context size at the end of its previous response
 }
 
 func toolsKey(tools []any) string {
@@ -198,7 +201,7 @@ func acpSpawn() (*acpChild, error) {
 		}
 		return nil, errors.New(spawnErr(err))
 	}
-	c := &acpChild{cmd: cmd, pid: cmd.Process.Pid, kill: kill, in: in, pend: map[int]chan rpcRes{}, exited: make(chan struct{})}
+	c := &acpChild{cmd: cmd, pid: cmd.Process.Pid, kill: kill, in: in, pend: map[int]chan rpcRes{}, exited: make(chan struct{}), compactCmd: map[string]bool{}}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -510,15 +513,38 @@ func ownRead(sess *asess, tc any) bool {
 
 // ---- updates from agy during a turn (mu held) ----
 
+func hasCompactCommand(u any) bool {
+	cmds, _ := get(u, "availableCommands").([]any)
+	for _, cmd := range cmds {
+		if toStr(get(cmd, "name")) == "compact" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *acpChild) onUpdate(params any) {
-	sess := acpSess[toStr(get(params, "sessionId"))]
+	sid := toStr(get(params, "sessionId"))
+	u := get(params, "update")
+	sess := acpSess[sid]
+	if get(u, "sessionUpdate") == "available_commands_update" {
+		offered := hasCompactCommand(u)
+		if c.compactCmd == nil {
+			c.compactCmd = map[string]bool{}
+		}
+		c.compactCmd[sid] = offered
+		if sess != nil && sess.child == c {
+			sess.compactOffered = offered
+		}
+		return
+	}
 	if sess == nil || sess.child != c {
 		return
 	}
 	if sess.turn == nil || sess.turn.done {
 		return
 	}
-	r, u := sess.turn, get(params, "update")
+	r := sess.turn
 	r.alive()
 	text := func() string { s, _ := get(get(u, "content"), "text").(string); return s }
 	if r.priming > 0 { // a turn that only loads context: its text is kept just to spot an API error
@@ -989,12 +1015,17 @@ func (r *run) acpTurn() {
 				}
 				if !o.noTools && !o.summaryRequest && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
 					if threshold := acpCompactAt(); shouldCompact(sess, r.ctxUsed, threshold) {
-						busyTransferred = true
-						sess.turn = nil
-						sess.compacting = true
-						sess.users++
-						c.leases++
-						go acpCompact(c, sess, busy, r.ctxUsed, threshold)
+						if sess.compactOffered {
+							busyTransferred = true
+							sess.turn = nil
+							sess.compacting = true
+							sess.users++
+							c.leases++
+							go acpCompact(c, sess, busy, r.ctxUsed, threshold)
+						} else if !sess.compactUnavailableLogged {
+							sess.compactUnavailableLogged = true
+							logf("acp %s compaction unavailable: agy does not offer /compact for this agent", jsSlice(sess.id, 8))
+						}
 					}
 				}
 			}
@@ -1323,6 +1354,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 				mu.Lock()
 				sess.child, sess.model, sess.toolsKey = c, o.model, toolsKey(o.tools)
 				sess.postCompact, sess.compactPending = 0, false
+				sess.compactOffered = c.compactCmd[sess.id]
 				scheduleSessionSave()
 				mu.Unlock()
 				return sess, nil
@@ -1371,6 +1403,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	}
 	mu.Lock()
 	sess.id, sess.child = toStr(get(res, "sessionId")), c
+	sess.compactOffered = c.compactCmd[sess.id]
 	acpSess[sess.id] = sess
 	mu.Unlock()
 	logf("acp %s new session slot=%s model=%s", jsSlice(sess.id, 8), slot, o.model)

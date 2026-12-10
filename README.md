@@ -53,8 +53,11 @@ backend. Experimental TOON is off unless `AGY_PROXY_TOON_TOOLS` lists the exact 
 tools whose eligible ACP results should be converted. See [ACP settings](docs/configuration.md#acp-backend) and
 [tool results](docs/configuration.md#tool-results).
 Set `AGY_PROXY_COMPACT_AT` (for example `250K`) to compact Gemini sessions between turns once they
-reach that size; it is off by default, so agy compacts on its own near 512K tokens. See
-[ACP settings](docs/configuration.md#acp-backend).
+reach that size; it is off by default, so agy compacts on its own near 512K tokens. It only works
+when agy offers `/compact` — standard ACP (`AGY_PROXY_ACP_LEAN=0`), not lean ACP (the default),
+where the bridge logs once per session that compaction is unavailable; with OpenCode in lean mode,
+use OpenCode's own compaction instead (`compaction.buffer` in `opencode.json`, e.g. `750000` to
+compact 1M-window models at about 250K). See [ACP settings](docs/configuration.md#acp-backend).
 
 ## Performance
 

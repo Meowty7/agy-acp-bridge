@@ -122,6 +122,27 @@ func (f *fakeAgyT) update(sid string, u obj) {
 	f.send(obj{{"jsonrpc", "2.0"}, {"method", "session/update"}, {"params", obj{{"sessionId", sid}, {"update", u}}}})
 }
 
+func (f *fakeAgyT) sendCommands(sid string, names ...string) {
+	cmds := make([]any, 0, len(names))
+	for _, n := range names {
+		if n != "" {
+			cmds = append(cmds, obj{{"name", n}})
+		}
+	}
+	f.update(sid, obj{{"sessionUpdate", "available_commands_update"}, {"availableCommands", cmds}})
+}
+
+func (f *fakeAgyT) sendDefaultCommands(sid string) {
+	if os.Getenv("FAKE_NO_COMMANDS_UPDATE") == "1" {
+		return
+	}
+	if os.Getenv("FAKE_OMIT_COMPACT") == "1" {
+		f.sendCommands(sid, "plan", "learn")
+		return
+	}
+	f.sendCommands(sid, "plan", "compact")
+}
+
 func (f *fakeAgyT) text(sid, t string) {
 	f.update(sid, obj{{"sessionUpdate", "agent_message_chunk"}, {"content", obj{{"type", "text"}, {"text", t}}}})
 }
@@ -152,6 +173,29 @@ func fakeAgy() {
 				f.logLine("EV lean agent")
 			}
 		}
+	}
+	if q := os.Getenv("FAKE_CMD_QUEUE"); q != "" {
+		go func() {
+			for {
+				b, err := os.ReadFile(q)
+				if err == nil && len(b) > 0 {
+					os.Remove(q)
+					for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+						sid, rest, ok := strings.Cut(strings.TrimSpace(line), ":")
+						if !ok {
+							continue
+						}
+						var names []string
+						if rest != "" {
+							names = strings.Split(rest, ",")
+						}
+						f.sendCommands(sid, names...)
+						f.logLine("EV cmd_update " + sid + " " + rest)
+					}
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
 	}
 	rd := bufio.NewReaderSize(os.Stdin, 1<<20)
 	for {
@@ -261,6 +305,7 @@ func (f *fakeAgyT) handle(m any) {
 		f.mu.Unlock()
 		f.open(sid, p)
 		f.reply(id, opened(sid))
+		f.sendDefaultCommands(sid)
 	case "session/resume", "session/load":
 		sid := toStr(get(p, "sessionId"))
 		fail := os.Getenv("FAKE_RESUME_FAIL")
@@ -279,6 +324,7 @@ func (f *fakeAgyT) handle(m any) {
 		}
 		f.open(sid, p)
 		f.reply(id, opened(sid))
+		f.sendDefaultCommands(sid)
 	case "session/set_model":
 		if os.Getenv("FAKE_SET_MODEL_FAIL") == "1" || os.Getenv("FAKE_SET_MODEL_FAIL_FOR") == toStr(get(p, "modelId")) && os.Getenv("FAKE_SET_MODEL_FAIL_FOR") != "" {
 			f.fail(id, "fake set_model failure")
@@ -323,6 +369,7 @@ var (
 	modeRE    = regexp.MustCompile(`MODE:(\w+)`)
 	payloadRE = regexp.MustCompile(`(?s)<<(.*?)>>`)
 	usedRE    = regexp.MustCompile(`USED:(\d+)`)
+	cmdsRE    = regexp.MustCompile(`CMDS:([a-zA-Z0-9_,]*)`)
 )
 
 func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
@@ -574,6 +621,13 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		} else {
 			f.text(s.id, "ok")
 		}
+	}
+	if m := cmdsRE.FindStringSubmatch(text); m != nil {
+		var names []string
+		if m[1] != "" {
+			names = strings.Split(m[1], ",")
+		}
+		f.sendCommands(s.id, names...)
 	}
 	if noUsage {
 		f.reply(id, obj{{"stopReason", stop}})

@@ -56,7 +56,11 @@ ACP aptos de las herramientas del cliente que se enumeren por su nombre exacto e
 [resultados de herramientas](docs/configuration.md#tool-results).
 Define `AGY_PROXY_COMPACT_AT` (por ejemplo `250K`) para compactar las sesiones Gemini entre turnos
 cuando alcancen ese tamaño; está desactivado por defecto, así que agy compacta por su cuenta cerca de
-512K tokens. Consulta la [configuración de ACP](docs/configuration.md#acp-backend).
+512K tokens. Solo funciona cuando agy ofrece `/compact` — en ACP estándar (`AGY_PROXY_ACP_LEAN=0`),
+no en ACP lean (el predeterminado), donde el puente registra una vez por sesión que la compactación
+no está disponible; con OpenCode en modo lean, usa en su lugar la compactación propia de OpenCode
+(`compaction.buffer` en `opencode.json`, por ejemplo `750000` para compactar modelos con ventana de
+1M cerca de 250K). Consulta la [configuración de ACP](docs/configuration.md#acp-backend).
 
 ## Rendimiento
 
