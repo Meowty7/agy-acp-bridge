@@ -5,7 +5,7 @@
 In the default ACP mode, the bridge starts one `agy acp` process on first use and restarts it
 if it dies. Every conversation gets an ACP session. Clients send the full history on every request;
 the bridge matches the unchanged prefix and sends only the new messages to the existing session.
-If the system prompt changes on resume, the bridge sends only the changed lines when it knows the earlier version in memory, falling back to the full text otherwise.
+If the system prompt changes on resume, the bridge compares against the version that ACP session last received in memory (falling back to the committed hash after a restart) and sends a line diff when the diff message is at most half the full system prompt size, falling back to the full text otherwise.
 In lean ACP, a changed tool list refreshes the existing session when possible; if refresh fails, the full history is replayed in a new session.
 
 An edited or shorter history, an incompatible model or, in standard ACP, another tool list starts a new session, primed

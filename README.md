@@ -58,6 +58,12 @@ when agy offers `/compact` — standard ACP (`AGY_PROXY_ACP_LEAN=0`), not lean A
 where the bridge logs once per session that compaction is unavailable; with OpenCode in lean mode,
 use OpenCode's own compaction instead (`compaction.buffer` in `opencode.json`, e.g. `750000` to
 compact 1M-window models at about 250K). See [ACP settings](docs/configuration.md#acp-backend).
+OpenCode's background compaction (`compaction.background`, on by default) keeps everything since the
+summary beside it, so each compaction reloads a large uncached history into a new agy session
+(observed 60–190K tokens, 16–120 s) while the summary still waits for the running turn in the same
+session; as an option for shorter, cheaper compactions, you can set `"compaction": { "background": false }`
+in `opencode.json` (OpenCode then keeps about `compaction.keep.tokens`, 15K by default, beside the
+summary, at the cost of waiting for the summary at the threshold).
 
 ## Performance
 

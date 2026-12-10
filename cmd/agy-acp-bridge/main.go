@@ -558,32 +558,40 @@ func hasSummaryTemplate(text string) bool {
 
 const noToolsNote = "Tool calls are disabled for this reply and will fail. Answer with text only."
 
+const resumeLatestNotice = "The latest user message replaces any earlier plan, style or format in this conversation. Follow it.\n\n"
+
+// resumeSysUpdate builds the system prompt update prefix when resuming convID, comparing
+// against the system hash that ACP session actually received when known, else convSys.
+// Caller must hold mu.
+func resumeSysUpdate(convID, convSys, sys, sysNow string) string {
+	prevSys := convSys
+	if sess := acpSess[convID]; sess != nil && sess.sys != "" {
+		prevSys = sess.sys
+	}
+	if prevSys == sys || sysNow == "" {
+		return ""
+	}
+	prev, ok := lookupSys(prevSys)
+	if !ok {
+		logf("system changed: sent full chars=%d reason=unknown_previous", len(sysNow))
+		return "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+	}
+	diffMsg, changedLines, _ := formatSystemDiff(prev, sysNow)
+	if len(diffMsg)*2 > len(sysNow) {
+		logf("system changed: sent full chars=%d reason=large_change", len(sysNow))
+		return "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+	}
+	logf("system changed: sent diff lines=%d chars=%d of %d", changedLines, len(diffMsg), len(sysNow))
+	return diffMsg + "\n\n"
+}
+
 // resumePrompt is what a resumed conversation is sent: only the new messages.
 // Any instruction the user gives is the newest turn; say so, or a resumed conversation
 // keeps following whatever it settled into and the new instruction gets ignored.
 // Re-send the system prompt only when it changes,
 // but always say that the newest instruction wins.
 func resumePrompt(found *conv, sys, sysNow string, delta []any) string {
-	sysUpdate := ""
-	if found.sys != sys && sysNow != "" {
-		prev, ok := lookupSys(found.sys)
-		switch {
-		case !ok:
-			logf("system changed: sent full chars=%d reason=unknown_previous", len(sysNow))
-			sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
-		default:
-			diffMsg, changedLines, changedChars := formatSystemDiff(prev, sysNow)
-			if changedLines > 40 || changedChars*10 > len(sysNow)*3 {
-				logf("system changed: sent full chars=%d reason=large_change", len(sysNow))
-				sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
-			} else {
-				logf("system changed: sent diff lines=%d chars=%d of %d", changedLines, len(diffMsg), len(sysNow))
-				sysUpdate = diffMsg + "\n\n"
-			}
-		}
-	}
-	sysUpdate += "The latest user message replaces any earlier plan, style or format in this conversation. Follow it.\n\n"
-	return sysUpdate + buildPrompt(delta, false, false)
+	return resumeSysUpdate(found.id, found.sys, sys, sysNow) + resumeLatestNotice + buildPrompt(delta, false, false)
 }
 
 // handleMcp is a minimal MCP streamable-HTTP server (JSON responses only).

@@ -61,6 +61,13 @@ no en ACP lean (el predeterminado), donde el puente registra una vez por sesión
 no está disponible; con OpenCode en modo lean, usa en su lugar la compactación propia de OpenCode
 (`compaction.buffer` en `opencode.json`, por ejemplo `750000` para compactar modelos con ventana de
 1M cerca de 250K). Consulta la [configuración de ACP](docs/configuration.md#acp-backend).
+La compactación en segundo plano de OpenCode (`compaction.background`, activa por defecto) conserva
+todo lo ocurrido desde el resumen junto a este, por lo que cada compactación recarga un historial
+grande sin caché en una nueva sesión de agy (60–190K tokens observados, 16–120 s) mientras el
+resumen sigue esperando al turno en curso en la misma sesión; como opción para compactaciones más
+cortas y baratas, puedes configurar `"compaction": { "background": false }` en `opencode.json`
+(OpenCode conserva entonces unos `compaction.keep.tokens`, 15K por defecto, junto al resumen, a
+cambio de esperar al resumen al alcanzar el umbral).
 
 ## Rendimiento
 

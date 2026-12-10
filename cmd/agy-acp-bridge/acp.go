@@ -141,6 +141,7 @@ type asess struct {
 	tools                    []any
 	toolsKey                 string
 	model                    string        // last confirmed model, guarded by mu
+	sys                      string        // hash of the latest system prompt agy received on this session; guarded by mu
 	turn                     *run          // the turn in progress
 	busy                     chan struct{} // closed when the outstanding session/prompt has returned
 	compacting               bool          // background /compact prompt in progress; guarded by mu
@@ -901,6 +902,7 @@ func (r *run) acpTurn() {
 
 	// one prompt at a time per session: a turn that was stopped may still be returning
 	var busy chan struct{}
+	sysEnd := 0
 	for busy == nil {
 		mu.Lock()
 		switch {
@@ -914,6 +916,17 @@ func (r *run) acpTurn() {
 		case sess.busy == nil:
 			busy = make(chan struct{})
 			sess.busy, sess.turn, sess.tools, r.asess = busy, r, o.tools, sess
+			if o.convID != "" {
+				sysUpdate := resumeSysUpdate(o.convID, o.prevSys, o.sys, o.sysBody)
+				sysEnd = len(sysUpdate)
+				o.prompt = sysUpdate + o.deltaPrompt
+			} else if o.sysBody != "" {
+				if idx := strings.Index(o.prompt, o.sysBody); idx >= 0 {
+					sysEnd = idx + len(o.sysBody)
+				} else {
+					sysEnd = len(o.prompt)
+				}
+			}
 			r.touch()
 			mu.Unlock()
 		default:
@@ -940,8 +953,17 @@ func (r *run) acpTurn() {
 		mu.Unlock()
 	}()
 
+	parts := splitPrompt(o.prompt, promptMax)
+	partEnds := make([]int, len(parts))
+	rem := o.prompt
+	for i, p := range parts {
+		rem = strings.TrimLeft(rem[len(p):], "\n")
+		partEnds[i] = len(o.prompt) - len(rem)
+	}
+	sysRecorded := false
+
 	// send runs one prompt to its end; false when the turn ended meanwhile.
-	send := func(text string) (rpcRes, bool) {
+	send := func(text string, coveredEnd int) (rpcRes, bool) {
 		mu.Lock()
 		if r.done {
 			mu.Unlock()
@@ -952,6 +974,11 @@ func (r *run) acpTurn() {
 		ch, err := c.start("session/prompt", obj{{"sessionId", sess.id}, {"prompt", acpBlocks(text, o.imgs)}})
 		mu.Lock()
 		r.promptSent = true
+		if err == nil && !o.summaryRequest && !sysRecorded && coveredEnd >= sysEnd {
+			sysRecorded = true
+			sess.sys = o.sys
+			rememberSys(o.sys, o.sysBody)
+		}
 		stopped := r.done
 		mu.Unlock()
 		if err != nil {
@@ -981,8 +1008,8 @@ func (r *run) acpTurn() {
 		mu.Lock()
 		r.priming = n - 1
 		mu.Unlock()
-		for _, t := range turns[:n-1] {
-			res, ok := send(t)
+		for i, t := range turns[:n-1] {
+			res, ok := send(t, partEnds[i])
 			if !ok {
 				return
 			}
@@ -1011,8 +1038,9 @@ func (r *run) acpTurn() {
 	}
 
 	text := turns[len(turns)-1]
+	lastEnd := partEnds[len(partEnds)-1]
 	for round := 0; ; round++ {
-		res, ok := send(text)
+		res, ok := send(text, lastEnd)
 		if !ok {
 			return
 		}
@@ -1586,7 +1614,8 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 			logf("resume %s conv=%s send=%d/%d", key, jsSlice(found.id, 8), len(delta), len(msgs))
 		}
 		o.convID = found.id
-		o.prompt = resumePrompt(found, sys, sysNow, delta)
+		o.prevSys = found.sys
+		o.deltaPrompt = resumeLatestNotice + buildPrompt(delta, false, false)
 	}
 	o.imgs = imgs
 	o.forbidTools(noTools)

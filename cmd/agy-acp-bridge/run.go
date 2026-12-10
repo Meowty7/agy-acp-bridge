@@ -198,6 +198,7 @@ type queuedCall struct {
 
 type startOpts struct {
 	model, prompt, fullPrompt, sys, sysBody, key string
+	prevSys, deltaPrompt                         string // ACP: deferred resumePrompt prefix inputs
 	tools                                        []any
 	sink                                         *sink
 	convID                                       string
