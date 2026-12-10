@@ -326,6 +326,32 @@ var (
 )
 
 func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
+	if text == "/compact" {
+		f.mu.Lock()
+		s.cancel = make(chan struct{})
+		cancel := s.cancel
+		f.mu.Unlock()
+		f.logLine("EV compact " + s.id)
+		if ms, err := strconv.Atoi(os.Getenv("FAKE_COMPACT_DELAY_MS")); err == nil && ms > 0 {
+			select {
+			case <-cancel:
+				f.reply(id, obj{{"stopReason", "cancelled"}})
+				return
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+			}
+		}
+		if os.Getenv("FAKE_COMPACT_FAIL") == "1" {
+			f.fail(id, "fake compact error")
+			return
+		}
+		if v := os.Getenv("FAKE_COMPACT_USED"); v != "" {
+			if u, err := strconv.Atoi(v); err == nil {
+				f.update(s.id, obj{{"sessionUpdate", "usage_update"}, {"used", u}, {"size", 1048576}})
+			}
+		}
+		f.reply(id, obj{{"stopReason", "end_turn"}, {"usage", obj{{"inputTokens", 80}, {"outputTokens", 0}, {"cachedReadTokens", 30}, {"totalTokens", 110}}}})
+		return
+	}
 	f.mu.Lock()
 	s.prompts++
 	n := s.prompts

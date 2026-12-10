@@ -22,6 +22,8 @@ not in `_meta.antigravity.systemPrompt.append`, which avoids sending long client
 `append`. Lean adds the schemas and that session's own MCP server name to `append`.
 Lean supplies MCP server specs only through ACP, avoiding name-only placeholders that occupy slots.
 
+`agy` only auto-compacts its context around 512K tokens, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` does not affect `agy acp`. When `AGY_PROXY_COMPACT_AT` is set and a `gemini-4-*` ACP turn finishes cleanly at or above that token threshold (and, if a previous compaction measured `postCompact` on its following turn via `acp <id8> after compaction ctx=<n>`, at or above `postCompact + threshold/2` so non-reducing compactions do not re-trigger every turn), the bridge sends `/compact` to the same ACP session in the background between turns without delaying the response already sent to OpenCode, keeping the session busy until compaction completes so any arriving request waits cleanly.
+
 ## Tool relay
 
 Each session with tools gets one MCP server entry: this binary run as `agy-acp-bridge mcp-stdio`,

@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,7 +57,53 @@ var (
 	mcpMade = map[string]bool{}   // those whose directory under agyMcpDir did not exist then: agy made it for us
 	acpSess = map[string]*asess{} // ACP session id -> session
 	bridges = map[string]*asess{} // bridge id -> session
+
+	acpBusyTimeout    = 15 * time.Second
+	acpCompactTimeout = 5 * time.Minute
+	compactAtRE       = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)([kKmM]?)$`)
 )
+
+// parseCompactAt parses AGY_PROXY_COMPACT_AT (integer tokens, optional K or M suffix).
+// Empty or 0 disables compaction; ok is false for malformed values.
+func parseCompactAt(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, true
+	}
+	m := compactAtRE.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	numStr, suf := m[1], strings.ToUpper(m[2])
+	if suf == "" {
+		if strings.Contains(numStr, ".") {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(numStr, 10, 64)
+		if err != nil || n > int64(math.MaxInt) {
+			return 0, false
+		}
+		return int(n), true
+	}
+	f, err := strconv.ParseFloat(numStr, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	mult := 1000.0
+	if suf == "M" {
+		mult = 1000000.0
+	}
+	val := math.Round(f * mult)
+	if math.IsNaN(val) || math.IsInf(val, 0) || val > float64(math.MaxInt) || (f > 0 && val < 1) {
+		return 0, false
+	}
+	return int(val), true
+}
+
+func acpCompactAt() int {
+	n, _ := parseCompactAt(os.Getenv("AGY_PROXY_COMPACT_AT"))
+	return n
+}
 
 func cacheHome() string {
 	return envStr("XDG_CACHE_HOME", filepath.Join(homeDir(), ".cache"))
@@ -84,18 +131,21 @@ type acpChild struct {
 
 // asess is an ACP session as the proxy knows it. It outlives the child it was opened in.
 type asess struct {
-	openMu   sync.Mutex // serializes reopening this session, without blocking other sessions
-	id       string
-	child    *acpChild // the process it is open in
-	slot     string    // its MCP server name there; "" without tools
-	bridge   string    // unguessable; how /mcp finds this session
-	tools    []any
-	toolsKey string
-	model    string        // last confirmed model, guarded by mu
-	turn     *run          // the turn in progress
-	busy     chan struct{} // closed when the outstanding session/prompt has returned
-	users    int           // requests holding the session
-	lastUsed float64       // context size at the end of its previous response
+	openMu         sync.Mutex // serializes reopening this session, without blocking other sessions
+	id             string
+	child          *acpChild // the process it is open in
+	slot           string    // its MCP server name there; "" without tools
+	bridge         string    // unguessable; how /mcp finds this session
+	tools          []any
+	toolsKey       string
+	model          string        // last confirmed model, guarded by mu
+	turn           *run          // the turn in progress
+	busy           chan struct{} // closed when the outstanding session/prompt has returned
+	compacting     bool          // background /compact prompt in progress; guarded by mu
+	compactPending bool          // next clean turn measures postCompact; guarded by mu
+	postCompact    float64       // ctxUsed measured on first clean turn after compaction; guarded by mu
+	users          int           // requests holding the session
+	lastUsed       float64       // context size at the end of its previous response
 }
 
 func toolsKey(tools []any) string {
@@ -359,7 +409,7 @@ func (c *acpChild) permission(p any) any {
 	sess := acpSess[toStr(get(p, "sessionId"))]
 	tc := get(p, "toolCall")
 	priming := sess != nil && sess.turn != nil && sess.turn.priming > 0
-	allow := sess != nil && sess.child == c && ((!priming && acpAllowed(sess, tc)) || (priming && ownMCPCall(sess, tc)))
+	allow := sess != nil && sess.child == c && !sess.compacting && ((!priming && acpAllowed(sess, tc)) || (priming && ownMCPCall(sess, tc)))
 	if !allow && !priming && sess != nil && sess.turn != nil {
 		sess.turn.declined = append(sess.turn.declined, toStr(get(tc, "name")))
 		logf("acp %s declined %s", jsSlice(sess.id, 8), toStr(get(tc, "name")))
@@ -462,7 +512,10 @@ func ownRead(sess *asess, tc any) bool {
 
 func (c *acpChild) onUpdate(params any) {
 	sess := acpSess[toStr(get(params, "sessionId"))]
-	if sess == nil || sess.child != c || sess.turn == nil || sess.turn.done {
+	if sess == nil || sess.child != c {
+		return
+	}
+	if sess.turn == nil || sess.turn.done {
 		return
 	}
 	r, u := sess.turn, get(params, "update")
@@ -735,23 +788,19 @@ func (r *run) acpTurn() {
 		o.convID, o.prompt, r.convID = "", o.fullPrompt, ""
 	}
 	mu.Unlock()
-	if o.refreshTools && opening != nil {
+	if opening != nil {
 		for {
 			mu.Lock()
-			b := opening.busy
-			if b != nil {
-				if t := opening.turn; t != nil && t != r && !t.done {
-					t.kill("replaced by a newer request")
-				}
+			if r.done {
+				mu.Unlock()
+				return
 			}
-			mu.Unlock()
-			if b == nil {
+			b, compacting := opening.busy, opening.compacting
+			if b == nil || (!o.refreshTools && !compacting) {
+				mu.Unlock()
 				break
 			}
-			select {
-			case <-b:
-			case <-time.After(15 * time.Second):
-				r.acpFail("the session is still busy with an earlier turn")
+			if !r.awaitBusy(opening, b, compacting, false) {
 				return
 			}
 		}
@@ -806,18 +855,7 @@ func (r *run) acpTurn() {
 			r.touch()
 			mu.Unlock()
 		default:
-			// an earlier turn still holds the session (parked on tool results OpenCode never
-			// sent, or returning after a cancel): stop it, like an abandoned print-mode run
-			if t := sess.turn; t != nil && t != r && !t.done {
-				logf("stopping the turn still running on acp %s", jsSlice(sess.id, 8))
-				t.kill("replaced by a newer request")
-			}
-			b := sess.busy
-			mu.Unlock()
-			select {
-			case <-b:
-			case <-time.After(15 * time.Second):
-				r.acpFail("the session is still busy with an earlier turn")
+			if !r.awaitBusy(sess, sess.busy, sess.compacting, true) {
 				return
 			}
 		}
@@ -826,7 +864,11 @@ func (r *run) acpTurn() {
 		opening.openMu.Unlock()
 		locked = false
 	}
+	busyTransferred := false
 	defer func() {
+		if busyTransferred {
+			return
+		}
 		mu.Lock()
 		close(busy)
 		sess.busy = nil
@@ -937,13 +979,123 @@ func (r *run) acpTurn() {
 		case res.err != "":
 			r.acpFinish(res.err, nil)
 		case stop == "end_turn" || stop == "max_tokens":
+			wasDone := r.done
 			r.acpFinish("", res.result)
+			if !wasDone {
+				if sess.compactPending && r.ctxUsed > 0 {
+					sess.postCompact = r.ctxUsed
+					sess.compactPending = false
+					logf("acp %s after compaction ctx=%s", jsSlice(sess.id, 8), jsNum(r.ctxUsed))
+				}
+				if !o.noTools && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
+					if threshold := acpCompactAt(); shouldCompact(sess, r.ctxUsed, threshold) {
+						busyTransferred = true
+						sess.turn = nil
+						sess.compacting = true
+						sess.users++
+						c.leases++
+						go acpCompact(c, sess, busy, r.ctxUsed, threshold)
+					}
+				}
+			}
 		default:
 			r.acpFinish("agy stopped the turn: "+stop, res.result)
 		}
 		mu.Unlock()
 		return
 	}
+}
+
+// awaitBusy waits for sess.busy to clear (killing an earlier turn unless compacting).
+// Caller must hold mu; awaitBusy always unlocks mu before waiting.
+func (r *run) awaitBusy(sess *asess, b chan struct{}, compacting, logStop bool) bool {
+	if !compacting {
+		// an earlier turn still holds the session (parked on tool results OpenCode never
+		// sent, or returning after a cancel): stop it, like an abandoned print-mode run
+		if t := sess.turn; t != nil && t != r && !t.done {
+			if logStop {
+				logf("stopping the turn still running on acp %s", jsSlice(sess.id, 8))
+			}
+			t.kill("replaced by a newer request")
+		}
+	}
+	mu.Unlock()
+	wait := acpBusyTimeout
+	if compacting {
+		wait = acpCompactTimeout
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-b:
+		return true
+	case <-timer.C:
+		r.acpFail("the session is still busy with an earlier turn")
+		return false
+	}
+}
+
+func shouldCompact(sess *asess, ctxUsed float64, threshold int) bool {
+	if threshold <= 0 || ctxUsed < float64(threshold) {
+		return false
+	}
+	return sess.postCompact <= 0 || ctxUsed >= sess.postCompact+float64(threshold)/2
+}
+
+// acpCompact sends /compact between turns in the background while keeping sess.busy held.
+func acpCompact(c *acpChild, sess *asess, busy chan struct{}, ctxUsed float64, threshold int) {
+	defer func() {
+		if e := recover(); e != nil {
+			fmt.Fprintln(os.Stderr, "uncaught", e)
+		}
+		mu.Lock()
+		sess.compacting = false
+		if sess.busy == busy {
+			sess.busy = nil
+		}
+		close(busy)
+		sess.users--
+		c.leases--
+		acpSweep()
+		mu.Unlock()
+	}()
+	id8 := jsSlice(sess.id, 8)
+	logf("acp %s compacting ctx=%s threshold=%d", id8, jsNum(ctxUsed), threshold)
+	started := time.Now()
+	ch, err := c.start("session/prompt", obj{{"sessionId", sess.id}, {"prompt", acpBlocks("/compact", nil)}})
+	if err != nil {
+		logf("acp %s compaction failed: %s", id8, jsSlice(err.Error(), 120))
+		return
+	}
+	timer := time.NewTimer(acpCompactTimeout)
+	defer timer.Stop()
+	var res rpcRes
+	select {
+	case res = <-ch:
+	case <-timer.C:
+		c.notify("session/cancel", obj{{"sessionId", sess.id}})
+		logf("acp %s compaction failed: timed out after %s", id8, acpCompactTimeout)
+		return
+	}
+	if res.err != "" {
+		logf("acp %s compaction failed: %s", id8, jsSlice(res.err, 120))
+		return
+	}
+	stop := toStr(get(res.result, "stopReason"))
+	if stop != "end_turn" && stop != "max_tokens" {
+		logf("acp %s compaction failed: stopReason=%s", id8, stop)
+		return
+	}
+	// The usage_update sent during /compact counts the compaction call itself, so the
+	// size left afterwards is unknown until the next response.
+	mu.Lock()
+	sess.lastUsed = 0
+	sess.compactPending = true
+	mu.Unlock()
+	u := get(res.result, "usage")
+	n := func(k string) string { return jsNum(num0(get(u, k))) }
+	logf("acp %s compacted in=%s cached=%s out=%s ms=%d",
+		id8, n("inputTokens"), n("cachedReadTokens"), n("outputTokens"), time.Since(started).Milliseconds())
 }
 
 // acpFinish ends the turn (mu held). A turn that was already stopped has told its client.
@@ -1165,6 +1317,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 			if err == nil {
 				mu.Lock()
 				sess.child, sess.model, sess.toolsKey = c, o.model, toolsKey(o.tools)
+				sess.postCompact, sess.compactPending = 0, false
 				scheduleSessionSave()
 				mu.Unlock()
 				return sess, nil

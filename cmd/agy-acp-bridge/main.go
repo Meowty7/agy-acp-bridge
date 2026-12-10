@@ -770,6 +770,11 @@ func main() {
 		die(err)
 	}
 	logf("agy-proxy listening on http://%s:%s", listenHost, jsNum(listenPort))
+	if raw := os.Getenv("AGY_PROXY_COMPACT_AT"); raw != "" {
+		if _, ok := parseCompactAt(raw); !ok {
+			logf("ignoring invalid AGY_PROXY_COMPACT_AT=%q", raw)
+		}
+	}
 	if acpMode {
 		sessionStore := startSessionStore(sessionFile())
 		host, port, _ := net.SplitHostPort(ln.Addr().String())
