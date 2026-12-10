@@ -51,6 +51,7 @@ func startSessionStore(path string) *sessionStore {
 			logf("cannot load ACP sessions: %v", err)
 			mu.Lock()
 			sessions, sessionOrder, acpSess = map[string][]conv{}, nil, map[string]*asess{}
+			clearSysCache()
 			mu.Unlock()
 		}
 		mu.Lock()
@@ -107,6 +108,7 @@ func (p *sessionStore) load() error {
 	}
 	mu.Lock()
 	sessions, sessionOrder, acpSess = restored, order, acps
+	clearSysCache()
 	acpSweep()
 	mu.Unlock()
 	return nil

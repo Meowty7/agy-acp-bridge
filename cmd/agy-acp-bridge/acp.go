@@ -1110,6 +1110,7 @@ func (r *run) acpFinish(err string, res any) {
 	o := r.opts
 	if err == "" && o.key != "" && r.asess != nil {
 		commitConv(o.key, r.asess.id, o.model, r.msgs, o.sys)
+		rememberSys(o.sys, o.sysBody)
 	}
 	usage := r.usageNow()
 	r.logAgyUsage()
@@ -1441,7 +1442,7 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	}
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)
-	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
+	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, sysBody: sysNow, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0)}
 	if acpLean() && len(tools) > 0 {
 		o.sysText += "\n\n" + leanToolGuide(tools)
 	}

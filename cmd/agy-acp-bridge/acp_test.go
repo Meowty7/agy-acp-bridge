@@ -59,6 +59,7 @@ func startACP(t *testing.T, env ...string) *acpEnv {
 	}
 	mu.Lock()
 	sessions, sessionOrder = map[string][]conv{}, nil
+	clearSysCache()
 	mu.Unlock()
 	savedCwd, savedBrain, savedMcp, savedSlots, savedTTL := acpCwd, brainDir, agyMcpDir, acpSlots, runTTL
 	acpMode, acpCwd = true, filepath.Join(dir, "cwd")

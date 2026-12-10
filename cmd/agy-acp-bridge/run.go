@@ -197,15 +197,15 @@ type queuedCall struct {
 }
 
 type startOpts struct {
-	model, prompt, fullPrompt, sys, key string
-	tools                               []any
-	sink                                *sink
-	convID                              string
-	msgs                                []any
-	sysText                             string // ACP: the system prompt and policy, sent as systemPrompt.append
-	refreshTools                        bool
-	noTools                             bool       // the request forbids tool calls: none goes to OpenCode
-	imgs                                []acpImage // ACP: images the prompts refer to
+	model, prompt, fullPrompt, sys, sysBody, key string
+	tools                                        []any
+	sink                                         *sink
+	convID                                       string
+	msgs                                         []any
+	sysText                                      string // ACP: the system prompt and policy, sent as systemPrompt.append
+	refreshTools                                 bool
+	noTools                                      bool       // the request forbids tool calls: none goes to OpenCode
+	imgs                                         []acpImage // ACP: images the prompts refer to
 }
 
 type run struct {
@@ -576,6 +576,7 @@ func (r *run) finish(err string, usage any) {
 	}
 	if err == "" && o.key != "" && r.convID != "" {
 		commitConv(o.key, r.convID, o.model, r.msgs, o.sys)
+		rememberSys(o.sys, o.sysBody)
 	}
 	for _, p := range r.awaiting {
 		delete(runsByCall, p.id)

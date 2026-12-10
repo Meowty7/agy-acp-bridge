@@ -405,7 +405,7 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	}
 	sysNow := sysText(messages)
 	sys := sha(sysNow)
-	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, fullPrompt: fullPrompt, sys: sys, prompt: fullPrompt}
+	o := startOpts{model: model, tools: tools, sink: s, key: key, msgs: msgs, fullPrompt: fullPrompt, sys: sys, sysBody: sysNow, prompt: fullPrompt}
 	if found != nil {
 		o.convID = found.id
 		o.prompt = resumePrompt(found, sys, sysNow, delta)
@@ -502,7 +502,21 @@ const noToolsNote = "Tool calls are disabled for this reply and will fail. Answe
 func resumePrompt(found *conv, sys, sysNow string, delta []any) string {
 	sysUpdate := ""
 	if found.sys != sys && sysNow != "" {
-		sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+		prev, ok := lookupSys(found.sys)
+		switch {
+		case !ok:
+			logf("system changed: sent full chars=%d reason=unknown_previous", len(sysNow))
+			sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+		default:
+			diffMsg, changedLines, changedChars := formatSystemDiff(prev, sysNow)
+			if changedLines > 40 || changedChars*10 > len(sysNow)*3 {
+				logf("system changed: sent full chars=%d reason=large_change", len(sysNow))
+				sysUpdate = "System (updated instructions, replace the earlier ones): " + sysNow + "\n\n"
+			} else {
+				logf("system changed: sent diff lines=%d chars=%d of %d", changedLines, len(diffMsg), len(sysNow))
+				sysUpdate = diffMsg + "\n\n"
+			}
+		}
 	}
 	sysUpdate += "The latest user message replaces any earlier plan, style or format in this conversation. Follow it.\n\n"
 	return sysUpdate + buildPrompt(delta, false, false)

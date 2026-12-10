@@ -323,7 +323,7 @@ func TestSessionsResumeThroughTheHandlers(t *testing.T) {
 	if got := stub(); got != want {
 		t.Errorf("agy invocations:\n got %q\nwant %q", got, want)
 	}
-	if got, want := logs(), "resume k conv=conv-new send=1/3\nresume k conv=conv-new send=1/5\n"; got != want {
+	if got, want := logs(), "resume k conv=conv-new send=1/3\nresume k conv=conv-new send=1/5\nsystem changed: sent full chars=2 reason=large_change\n"; got != want {
 		t.Errorf("log:\n got %q\nwant %q", got, want)
 	}
 }

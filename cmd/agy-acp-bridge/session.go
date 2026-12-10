@@ -3,7 +3,7 @@ package main
 // Session memory: per x-opencode-session-id, which agy conversation holds which messages,
 // so a later request that extends them sends only the new ones. Guarded by mu.
 
-const sessionsMax, convsPerSession = 64, 6
+const sessionsMax, convsPerSession, sysCacheMax = 64, 6, 32
 
 type conv struct {
 	id, model, sys string
@@ -13,6 +13,8 @@ type conv struct {
 var (
 	sessions     = map[string][]conv{} // session key -> conversations, newest first
 	sessionOrder []string              // keys, least recently committed first
+	sysTexts     = map[string]string{} // sys hash -> trimmed sysText; guarded by mu
+	sysOrder     []string              // sys hashes, least recently used first; guarded by mu
 )
 
 func hashMsg(m any) string {
@@ -147,4 +149,41 @@ func forgetKey(key string) {
 		}
 	}
 	scheduleSessionSave()
+}
+
+func touchSysOrder(hash string) {
+	for i, h := range sysOrder {
+		if h == hash {
+			sysOrder = append(sysOrder[:i], sysOrder[i+1:]...)
+			break
+		}
+	}
+	sysOrder = append(sysOrder, hash)
+}
+
+func rememberSys(hash, text string) {
+	if hash == "" || sha(text) != hash {
+		return
+	}
+	sysTexts[hash] = text
+	touchSysOrder(hash)
+	for len(sysOrder) > sysCacheMax {
+		evict := sysOrder[0]
+		sysOrder = sysOrder[1:]
+		delete(sysTexts, evict)
+	}
+}
+
+func lookupSys(hash string) (string, bool) {
+	text, ok := sysTexts[hash]
+	if !ok {
+		return "", false
+	}
+	touchSysOrder(hash)
+	return text, true
+}
+
+func clearSysCache() {
+	sysTexts = map[string]string{}
+	sysOrder = nil
 }
