@@ -52,6 +52,9 @@ Set `AGY_PROXY_ACP_LEAN=0` for standard ACP or `AGY_PROXY_BACKEND=print` for the
 backend. Experimental TOON is off unless `AGY_PROXY_TOON_TOOLS` lists the exact names of client
 tools whose eligible ACP results should be converted. See [ACP settings](docs/configuration.md#acp-backend) and
 [tool results](docs/configuration.md#tool-results).
+Set `AGY_PROXY_COMPACT_AT` (for example `250K`) to compact Gemini sessions between turns once they
+reach that size; it is off by default, so agy compacts on its own near 512K tokens. See
+[ACP settings](docs/configuration.md#acp-backend).
 
 ## Performance
 
