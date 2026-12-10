@@ -1133,19 +1133,25 @@ func TestACPSystemUpdateAfterToolResultsDoesNotAbandonTheTurn(t *testing.T) {
 	}
 }
 
-// A user message after the tool results is a new request, as before: the waiting turn is
-// stopped, and the log says which one (an ACP turn has no pid).
+// A user message after the tool results is a new request: the waiting turn is stopped, the
+// log says which one (an ACP turn has no pid), and the second request resumes the same
+// session with only the tool result and the new user message.
 func TestACPRealUserMessageAfterToolResultsAbandonsTheTurn(t *testing.T) {
 	logs := captureLog(t)
 	e := startACP(t)
 	msgs := um("MODE:tool <<alpha|{}>>")
 	r1 := parseReply(t, e.post("k", body("["+msgs+"]", toolsA)))
-	// the replayed history starts with MODE:tool again, so the new session calls the tool once more
 	r2 := parseReply(t, e.post("k", body("["+msgs+","+assistantCalls(r1.calls)+","+toolJSON(r1.calls[0].id, "R")+","+um("again")+"]", toolsA)))
-	if r2.finish != "tool_calls" || !strings.Contains(logs(), "killing abandoned run acp fake-1: reason=followed_by_user ") || strings.Contains(logs(), "run 0") {
+	if r2.finish != "stop" || r2.text != "ok" || !strings.Contains(logs(), "killing abandoned run acp fake-1: reason=followed_by_user ") || strings.Contains(logs(), "run 0") {
 		t.Errorf("%+v %q", r2, logs())
 	}
 	e.waitLog("EV cancel fake-1")
+	if ns := e.in("session/new"); len(ns) != 1 {
+		t.Errorf("expected 1 session/new (same session), got %d\nlogs:\n%s", len(ns), logs())
+	}
+	if pts := promptTexts(e); len(pts) != 2 || !strings.Contains(pts[1], "R") || !strings.Contains(pts[1], "again") || strings.Contains(pts[1], "MODE:tool") {
+		t.Errorf("expected second prompt to contain only tool result and \"again\", got %q", pts)
+	}
 }
 
 // The same for print mode (the code is shared): the answer carries the notice.

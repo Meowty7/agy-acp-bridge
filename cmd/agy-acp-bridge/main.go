@@ -368,6 +368,7 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 				}
 				logf("killing abandoned run %s: reason=%s live=%d results=%d matched=%d waiting=%d age_ms=%d wait_ms=%d new_msgs=%d new_user=%d same_key=%t",
 					stale.name(), abandonReason(messages, stale.msgs, live), len(live), results, matched, waiting, age, wait, newMsgs, newUser, key == stale.opts.key)
+				commitAbandonedACP(stale, key, current, live)
 				stale.kill("")
 			}
 		}
@@ -413,6 +414,68 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	}
 	o.forbidTools(noTools)
 	startRun(o)
+}
+
+// commitAbandonedACP commits messages[:k] before killing an abandoned ACP turn so the
+// next request resumes the same session instead of replaying earlier tool results or
+// opening a new session. Caller must hold mu.
+func commitAbandonedACP(stale *run, key string, current []any, live map[string]bool) {
+	if !acpMode || !stale.acp || stale.asess == nil || stale.asess.id == "" {
+		return
+	}
+	sess := stale.asess
+	if acpSess[sess.id] != sess || sess.child == nil || sess.child.dead {
+		return
+	}
+	o := stale.opts
+	if o.summaryRequest || stale.priming > 0 || key == "" || key != o.key {
+		return
+	}
+	k := liveCallAssistantIndex(current, live)
+	if k <= 0 || k < len(o.msgs) || len(stale.msgs) > k {
+		return
+	}
+	if !hashesPrefix(current[:k], o.msgs) || !hashesPrefix(current[:k], stale.msgs) {
+		return
+	}
+	commitConv(o.key, sess.id, o.model, current[:k], o.sys)
+	rememberSys(o.sys, o.sysBody)
+	logf("abandoned run %s: committed %d/%d messages already in agy", stale.name(), k, len(current))
+}
+
+func liveCallAssistantIndex(msgs []any, live map[string]bool) int {
+	if len(live) == 0 {
+		return -1
+	}
+	for i, m := range msgs {
+		switch get(m, "role") {
+		case "assistant":
+			if calls, ok := get(m, "tool_calls").([]any); ok {
+				for _, tc := range calls {
+					if id, _ := get(tc, "id").(string); live[id] {
+						return i
+					}
+				}
+			}
+		case "tool":
+			if id, _ := get(m, "tool_call_id").(string); live[id] {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+func hashesPrefix(msgs, prefix []any) bool {
+	if len(msgs) < len(prefix) {
+		return false
+	}
+	for i, p := range prefix {
+		if hashMsg(msgs[i]) != hashMsg(p) {
+			return false
+		}
+	}
+	return true
 }
 
 // isNotice: a user message that is one of OpenCode's own notices, not something the user

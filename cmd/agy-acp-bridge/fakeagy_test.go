@@ -9,6 +9,7 @@ package main
 //	tool <<n|{json};;n|{json}>>  permission request + MCP call through the real relay, per tool, in parallel
 //	  STAGGER:<gap>,<review>  the calls of the step as real agy makes them: announced <gap> ms apart, as
 //	                          the model writes them, each reaching the MCP server <review> ms after that
+//	  SEQ                     run the listed calls sequentially, one step after another
 //	  GHOST                   one more call of the session's own server is announced and never made
 //	builtin | global | readfile <<path>>  a permission request for run_command, mcp_opencode_read, read_file
 //	silent               a declined built-in, then nothing (until told why)
@@ -461,6 +462,7 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 				}
 			}()
 		}
+		seq := strings.Contains(text, "SEQ")
 		gap, review := 0, 0
 		if m := staggerRE.FindStringSubmatch(text); m != nil {
 			gap, _ = strconv.Atoi(m[1])
@@ -469,15 +471,66 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		if strings.Contains(text, "GHOST") {
 			f.update(s.id, obj{{"sessionUpdate", "tool_call"}, {"toolCallId", "call_ghost"}, {"name", "mcp_" + s.slot + "_ghost"}, {"status", "pending"}, {"kind", "other"}})
 		}
+		runCall := func(i int, name, args, tcID string, tc obj) {
+			defer func() {
+				f.update(s.id, obj{{"sessionUpdate", "tool_call_update"}, {"toolCallId", tcID}, {"status", "completed"}})
+			}()
+			time.Sleep(time.Duration(review) * time.Millisecond)
+			if !f.permission(s.id, tc) {
+				res[i] = "rejected"
+				return
+			}
+			f.logLine("EV calling " + name)
+			r := s.relay.call("tools/call", obj{{"name", name}, {"arguments", mustParseAny(args)}})
+			if r == nil {
+				res[i] = "no-answer"
+				return
+			}
+			if e := get(r, "error"); truthy(e) {
+				res[i] = "error:" + toStr(get(e, "message"))
+				return
+			}
+			if get(get(r, "result"), "isError") == true {
+				f.logLine("EV tool error " + name)
+			}
+			if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
+				res[i] = toStr(get(c[0], "text"))
+			}
+			// what a model does with "still running": it waits for the result
+			for m := stillRE.FindStringSubmatch(res[i]); m != nil; m = stillRE.FindStringSubmatch(res[i]) {
+				wtc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", "call_wait"}, {"name", "mcp_" + s.slot + "_wait_result"}, {"status", "pending"}, {"kind", "other"}}
+				if !f.permission(s.id, wtc) {
+					res[i] = "wait rejected"
+					break
+				}
+				f.logLine("EV waiting for " + m[1])
+				r := s.relay.call("tools/call", obj{{"name", "wait_result"}, {"arguments", obj{{"id", m[1]}}}})
+				res[i] = "no-answer"
+				if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
+					res[i] = toStr(get(c[0], "text"))
+				}
+			}
+			f.logLine("EV result " + name + " " + res[i])
+		}
 		for i, c := range calls {
+			if seq {
+				select {
+				case <-cancel:
+					stop = "cancelled"
+				default:
+				}
+				if stop == "cancelled" {
+					break
+				}
+			}
 			name, args, _ := strings.Cut(c, "|")
 			full := "mcp_" + s.slot + "_" + name
 			tcID := "call_" + name
-			if gap > 0 {
+			if gap > 0 || seq {
 				tcID += strconv.Itoa(i)
-				if i > 0 {
-					time.Sleep(time.Duration(gap) * time.Millisecond)
-				}
+			}
+			if gap > 0 && i > 0 {
+				time.Sleep(time.Duration(gap) * time.Millisecond)
 			}
 			tc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", tcID}, {"name", full}, {"status", "pending"}, {"kind", "other"}, {"rawInput", mustParseAny(args)}}
 			if os.Getenv("FAKE_LAZY_TOOLS") == "1" {
@@ -489,49 +542,15 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 				tc.set("rawInput", obj{{"ServerName", server}, {"ToolName", name}, {"Arguments", mustParseAny(args)}})
 			}
 			f.update(s.id, tc)
-			wg.Add(1)
-			go func(i int, name, args string) {
-				defer wg.Done()
-				defer func() {
-					f.update(s.id, obj{{"sessionUpdate", "tool_call_update"}, {"toolCallId", tcID}, {"status", "completed"}})
-				}()
-				time.Sleep(time.Duration(review) * time.Millisecond)
-				if !f.permission(s.id, tc) {
-					res[i] = "rejected"
-					return
-				}
-				f.logLine("EV calling " + name)
-				r := s.relay.call("tools/call", obj{{"name", name}, {"arguments", mustParseAny(args)}})
-				if r == nil {
-					res[i] = "no-answer"
-					return
-				}
-				if e := get(r, "error"); truthy(e) {
-					res[i] = "error:" + toStr(get(e, "message"))
-					return
-				}
-				if get(get(r, "result"), "isError") == true {
-					f.logLine("EV tool error " + name)
-				}
-				if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
-					res[i] = toStr(get(c[0], "text"))
-				}
-				// what a model does with "still running": it waits for the result
-				for m := stillRE.FindStringSubmatch(res[i]); m != nil; m = stillRE.FindStringSubmatch(res[i]) {
-					wtc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", "call_wait"}, {"name", "mcp_" + s.slot + "_wait_result"}, {"status", "pending"}, {"kind", "other"}}
-					if !f.permission(s.id, wtc) {
-						res[i] = "wait rejected"
-						break
-					}
-					f.logLine("EV waiting for " + m[1])
-					r := s.relay.call("tools/call", obj{{"name", "wait_result"}, {"arguments", obj{{"id", m[1]}}}})
-					res[i] = "no-answer"
-					if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
-						res[i] = toStr(get(c[0], "text"))
-					}
-				}
-				f.logLine("EV result " + name + " " + res[i])
-			}(i, name, args)
+			if seq {
+				runCall(i, name, args, tcID, tc)
+			} else {
+				wg.Add(1)
+				go func(i int, name, args, tcID string, tc obj) {
+					defer wg.Done()
+					runCall(i, name, args, tcID, tc)
+				}(i, name, args, tcID, tc)
+			}
 		}
 		wg.Wait()
 		select {
