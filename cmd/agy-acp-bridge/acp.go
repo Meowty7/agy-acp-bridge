@@ -51,12 +51,13 @@ var (
 	bridgeURL  string // where relays reach this proxy; set once the listener is up
 	proxyToken string // the bearer token relays send
 
-	acpc    *acpChild // the current agy acp process, nil until first use; guarded by mu
-	acpGate sync.Mutex
-	mcpSeen = map[string]bool{}   // server names handed out in this process
-	mcpMade = map[string]bool{}   // those whose directory under agyMcpDir did not exist then: agy made it for us
-	acpSess = map[string]*asess{} // ACP session id -> session
-	bridges = map[string]*asess{} // bridge id -> session
+	acpc       *acpChild // the current agy acp process, nil until first use; guarded by mu
+	acpGate    sync.Mutex
+	mcpSeen    = map[string]bool{}   // server names handed out in this process
+	mcpMade    = map[string]bool{}   // those whose directory under agyMcpDir did not exist then: agy made it for us
+	acpSess    = map[string]*asess{} // ACP session id -> session
+	bridges    = map[string]*asess{} // bridge id -> session
+	acpKeyRuns = map[string][]*run{} // session key -> live (!done) ACP runs, oldest first
 
 	acpBusyTimeout    = 15 * time.Second
 	acpCompactTimeout = 5 * time.Minute
@@ -774,11 +775,38 @@ func (r *run) cancelPrompt() {
 	}
 }
 
+func removeACPKeyRun(key string, r *run) {
+	list := acpKeyRuns[key]
+	for i, x := range list {
+		if x == r {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(acpKeyRuns, key)
+	} else {
+		acpKeyRuns[key] = list
+	}
+}
+
+func pendingNormalRun(key string, self *run, sess *asess) *run {
+	for _, r := range acpKeyRuns[key] {
+		if r != self && !r.done && !r.opts.summaryRequest && r != sess.turn && (r.opts.convID == sess.id || r.asess == sess) {
+			return r
+		}
+	}
+	return nil
+}
+
 func startACPTurn(o startOpts) *run { // mu held
-	r := &run{opts: o, started: time.Now(), tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}, acp: true}
+	r := &run{opts: o, started: time.Now(), tools: o.tools, sink: o.sink, convID: o.convID, msgs: o.msgs, snap: map[string]*string{}, acp: true, doneCh: make(chan struct{})}
 	r.usageFn = r.acpUsage
 	r.touch()
 	o.sink.run = r
+	if o.key != "" {
+		acpKeyRuns[o.key] = append(acpKeyRuns[o.key], r)
+	}
 	go r.acpTurn()
 	return r
 }
@@ -810,6 +838,10 @@ func (r *run) acpTurn() {
 		}
 	}()
 	mu.Lock()
+	if r.done {
+		mu.Unlock()
+		return
+	}
 	if o.convID != "" && (opening == nil || acpSess[o.convID] != opening) {
 		o.convID, o.prompt, r.convID = "", o.fullPrompt, ""
 	}
@@ -855,7 +887,7 @@ func (r *run) acpTurn() {
 			sess, err = acpOpen(r, c, slot)
 		}
 	}
-	if locked && !acpLean() {
+	if locked && (!acpLean() || !o.refreshTools) {
 		opening.openMu.Unlock()
 		locked = false
 	}
@@ -875,6 +907,10 @@ func (r *run) acpTurn() {
 		case r.done:
 			mu.Unlock()
 			return
+		case o.summaryRequest && o.key != "" && pendingNormalRun(o.key, r, sess) != nil:
+			if !r.awaitRun(pendingNormalRun(o.key, r, sess)) {
+				return
+			}
 		case sess.busy == nil:
 			busy = make(chan struct{})
 			sess.busy, sess.turn, sess.tools, r.asess = busy, r, o.tools, sess
@@ -1040,6 +1076,10 @@ func (r *run) acpTurn() {
 // awaitBusy waits for sess.busy to clear (killing an earlier turn unless compacting or a summary request).
 // Caller must hold mu; awaitBusy always unlocks mu before waiting.
 func (r *run) awaitBusy(sess *asess, b chan struct{}, compacting, logStop bool) bool {
+	if r.done {
+		mu.Unlock()
+		return false
+	}
 	if !compacting && !r.opts.summaryRequest {
 		// an earlier turn still holds the session (parked on tool results OpenCode never
 		// sent, or returning after a cancel): stop it, like an abandoned print-mode run
@@ -1050,16 +1090,39 @@ func (r *run) awaitBusy(sess *asess, b chan struct{}, compacting, logStop bool) 
 			t.kill("replaced by a newer request")
 		}
 	}
-	mu.Unlock()
 	wait := acpBusyTimeout
-	if compacting || r.opts.summaryRequest {
+	if compacting || r.opts.summaryRequest || sess.turn == nil || sess.turn.done {
 		wait = acpCompactTimeout
 	}
+	doneCh := r.doneCh
+	mu.Unlock()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-b:
 		return true
+	case <-doneCh:
+		return false
+	case <-timer.C:
+		r.acpFail("the session is still busy with an earlier turn")
+		return false
+	}
+}
+
+// awaitRun waits for an earlier pending run to finish (mu held; always unlocks mu before waiting).
+func (r *run) awaitRun(other *run) bool {
+	otherDone, selfDone := other.doneCh, r.doneCh
+	mu.Unlock()
+	if otherDone == nil {
+		return true
+	}
+	timer := time.NewTimer(acpCompactTimeout)
+	defer timer.Stop()
+	select {
+	case <-otherDone:
+		return true
+	case <-selfDone:
+		return false
 	case <-timer.C:
 		r.acpFail("the session is still busy with an earlier turn")
 		return false
@@ -1134,7 +1197,7 @@ func (r *run) acpFinish(err string, res any) {
 	if r.done {
 		return
 	}
-	r.done = true
+	r.markDone()
 	r.clearTimer()
 	r.clearBatch()
 	r.releaseParked()
@@ -1295,6 +1358,10 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		systemPrompt += "\nUse only the MCP server named " + stringify(slot) + " for this session."
 	}
 	mu.Lock()
+	if r.done {
+		mu.Unlock()
+		return nil, errors.New("replaced by a newer request")
+	}
 	sess := acpSess[o.convID]
 	if o.convID != "" && sess != nil && sess.child == c && !o.refreshTools {
 		sess.users++
@@ -1312,6 +1379,11 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 			return sess, nil
 		}
 		sess.users--
+		if r.done {
+			acpSweep()
+			mu.Unlock()
+			return nil, err
+		}
 		sess.model = ""
 		logf("new session for %s: reason=model_switch_failed", jsSlice(o.key, 8))
 		o.convID, o.prompt = "", o.fullPrompt
@@ -1343,6 +1415,10 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		if err == nil {
 			if err = acpModel(c, sess, res, o.model); err != nil && !o.refreshTools {
 				mu.Lock()
+				if r.done {
+					mu.Unlock()
+					return sess, err
+				}
 				delete(acpSess, sess.id)
 				delete(bridges, sess.bridge)
 				dropConv(o.key, sess.id)
@@ -1363,6 +1439,11 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		// cannot be reopened: forget it and start over with the whole history
 		mu.Lock()
 		sess.users--
+		if r.done {
+			acpSweep()
+			mu.Unlock()
+			return nil, err
+		}
 		delete(acpSess, sess.id)
 		delete(bridges, sess.bridge)
 		dropConv(o.key, sess.id)
@@ -1381,8 +1462,12 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 		mu.Unlock()
 	}
 
-	sess = &asess{child: nil, slot: slot, bridge: randomID(), tools: o.tools, toolsKey: toolsKey(o.tools), users: 1}
 	mu.Lock()
+	if r.done {
+		mu.Unlock()
+		return nil, errors.New("replaced by a newer request")
+	}
+	sess = &asess{child: nil, slot: slot, bridge: randomID(), tools: o.tools, toolsKey: toolsKey(o.tools), users: 1}
 	bridges[sess.bridge] = sess
 	mu.Unlock()
 	params := obj{{"cwd", acpCwd}, {"mcpServers", sess.servers()}}
@@ -1428,6 +1513,13 @@ func acpModel(c *acpChild, sess *asess, opened any, model string) error {
 // acpDispatch starts the turn for a new request (mu held), the ACP counterpart of the end
 // of dispatchChat. The system prompt goes to agy once, in the session's first prompt.
 func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTools, summaryRequest bool) {
+	if !summaryRequest && key != "" {
+		for _, prev := range append([]*run(nil), acpKeyRuns[key]...) {
+			if !prev.opts.summaryRequest {
+				prev.kill("replaced by a newer request")
+			}
+		}
+	}
 	messages = trimSystem(messages) // before sysText: matching and change detection see the trimmed text
 	msgs := plain(messages)
 	var imgs []acpImage

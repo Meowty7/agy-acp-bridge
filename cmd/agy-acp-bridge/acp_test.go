@@ -70,7 +70,7 @@ func startACP(t *testing.T, env ...string) *acpEnv {
 	t.Cleanup(func() {
 		mu.Lock()
 		mcpSeen, mcpMade = map[string]bool{}, map[string]bool{}
-		acpMode, acpc, acpSess, bridges = false, nil, map[string]*asess{}, map[string]*asess{}
+		acpMode, acpc, acpSess, bridges, acpKeyRuns = false, nil, map[string]*asess{}, map[string]*asess{}, map[string][]*run{}
 		acpBuiltins, acpCwd, brainDir, agyMcpDir, acpSlots, runTTL = "deny", savedCwd, savedBrain, savedMcp, savedSlots, savedTTL
 		mu.Unlock()
 	})

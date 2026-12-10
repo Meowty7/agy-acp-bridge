@@ -553,6 +553,17 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 			}
 		}
 		wg.Wait()
+		if os.Getenv("FAKE_CANCEL_DELAY_MS") != "" {
+			for _, r := range res {
+				if strings.Contains(r, "cancelled: the turn was stopped") {
+					select {
+					case <-cancel:
+					case <-time.After(200 * time.Millisecond):
+					}
+					break
+				}
+			}
+		}
 		select {
 		case <-cancel:
 			stop = "cancelled"
@@ -639,6 +650,12 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 			f.text(s.id, "switched")
 		} else {
 			f.text(s.id, "ok")
+		}
+	}
+	if stop == "cancelled" {
+		if ms, err := strconv.Atoi(os.Getenv("FAKE_CANCEL_DELAY_MS")); err == nil && ms > 0 {
+			f.logLine("EV cancel_delay " + s.id)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
 		}
 	}
 	if m := cmdsRE.FindStringSubmatch(text); m != nil {

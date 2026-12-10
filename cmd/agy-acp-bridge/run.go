@@ -220,6 +220,7 @@ type run struct {
 	msgs       []any
 	emitted    bool
 	done       bool
+	doneCh     chan struct{}      // closed once under mu when done transitions to true
 	snap       map[string]*string // file contents before agy's edit steps; nil = unreadable
 	reads      []string
 	awaiting   []*parked
@@ -388,13 +389,27 @@ func (r *run) killProc() {
 	}
 }
 
+// markDone marks the run finished (mu held), closing doneCh and removing it from acpKeyRuns once.
+func (r *run) markDone() {
+	if r.done {
+		return
+	}
+	r.done = true
+	if r.doneCh != nil {
+		close(r.doneCh)
+	}
+	if r.acp && r.opts.key != "" {
+		removeACPKeyRun(r.opts.key, r)
+	}
+}
+
 // kill stops the run. `why` is told to the client still waiting on it; without it the
 // response is left alone.
 func (r *run) kill(why string) {
 	if r.done {
 		return
 	}
-	r.done = true
+	r.markDone()
 	r.clearTimer()
 	r.clearBatch()
 	r.killProc()
@@ -558,7 +573,7 @@ func (r *run) finish(err string, usage any) {
 		return
 	}
 	r.flushReads()
-	r.done = true
+	r.markDone()
 	r.clearTimer()
 	o := r.opts
 	if err != "" && o.convID != "" && !r.emitted && r.sink != nil {

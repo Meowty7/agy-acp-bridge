@@ -103,9 +103,13 @@ func findConvAccepted(key string, msgs []any, hs []string, accept func(*conv) bo
 func commitConv(key, convID, model string, msgs []any, sys string) {
 	list := []conv{}
 	for _, c := range sessions[key] {
-		if c.id != convID {
-			list = append(list, c)
+		if c.id == convID {
+			if len(c.hashes) > len(msgs) {
+				return
+			}
+			continue
 		}
+		list = append(list, c)
 	}
 	hashes := make([]string, len(msgs))
 	for i, m := range msgs {
