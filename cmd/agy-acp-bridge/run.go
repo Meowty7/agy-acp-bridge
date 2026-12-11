@@ -299,6 +299,9 @@ func startRun(o startOpts) *run {
 		args = append(args, "--conversation", o.convID)
 	}
 	args = append(args, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions")
+	if agyTelemetryDisabled() {
+		args = append(args, "--disable-telemetry")
+	}
 	cmd := exec.Command("agy", args...)
 	cmd.Dir = "/tmp"
 	cmd.Env = os.Environ() // explicit, so Go does not add PWD

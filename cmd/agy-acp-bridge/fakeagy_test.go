@@ -167,6 +167,7 @@ func (f *fakeAgyT) permission(sid string, tc obj) bool {
 func fakeAgy() {
 	f := &fakeAgyT{sess: map[string]*fSess{}, perm: map[string]chan any{}}
 	f.logLine(fmt.Sprintf("EV start %d", os.Getpid()))
+	f.logLine("EV args " + strings.Join(os.Args[1:], " "))
 	for i, arg := range os.Args[:len(os.Args)-1] {
 		if arg == "--agent" {
 			agent, _ := os.ReadFile(filepath.Join(".agents", "agents", os.Args[i+1]+".md"))

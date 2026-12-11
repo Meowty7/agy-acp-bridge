@@ -54,6 +54,9 @@ ACP aptos de las herramientas del cliente que se enumeren por su nombre exacto e
 `AGY_PROXY_TOON_TOOLS`. Consulta la
 [configuración de ACP](docs/configuration.md#acp-backend) y los
 [resultados de herramientas](docs/configuration.md#tool-results).
+Define `AGY_PROXY_AGY_TELEMETRY=off` para iniciar `agy` con `--disable-telemetry` (desactiva las
+analíticas de trayectoria y los registros de eventos; los prompts siguen yendo a Google para la
+generación); consulta la [configuración del servidor](docs/configuration.md#server).
 Define `AGY_PROXY_COMPACT_AT` (por ejemplo `250K`) para compactar las sesiones Gemini entre turnos
 cuando alcancen ese tamaño; está desactivado por defecto, así que agy compacta por su cuenta cerca de
 512K tokens. Solo funciona cuando agy ofrece `/compact` — en ACP estándar (`AGY_PROXY_ACP_LEAN=0`),

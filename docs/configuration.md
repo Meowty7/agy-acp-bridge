@@ -18,6 +18,7 @@ project's earlier name so existing setups keep working.
 | `AGY_PROXY_DESC_MAX` | `600` | Tool descriptions are cut to this many characters (agy reads every schema). |
 | `AGY_PROXY_CAVEMAN` | on | `0` drops the built-in "terse output" instruction. |
 | `AGY_PROXY_STYLE` | — | Response-style instruction; empty or whitespace-only values are ignored. `AGY_PROXY_CAVEMAN=0` takes precedence. Available since v0.3.2. |
+| `AGY_PROXY_AGY_TELEMETRY` | `on` | `off` passes `--disable-telemetry` to `agy` (both ACP and `print` backends) and logs once at startup (`agy telemetry disabled (--disable-telemetry)`); empty or `on` keeps default behavior, and invalid values log one startup warning and keep `on`. With telemetry on, `agy` sends trajectory analytics to `daily-cloudcode-pa.googleapis.com` and event logs to `play.googleapis.com`; prompts still go to Google for generation either way. |
 | `AGY_PROXY_DEBUG` | off | Any value enables extra routing logs. |
 
 ## ACP backend

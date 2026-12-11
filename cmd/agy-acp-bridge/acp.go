@@ -187,6 +187,9 @@ func acpSpawn() (*acpChild, error) {
 		cmd.Dir = workspace
 		cmd.Args = append(cmd.Args, "--agent", leanAgentName, "--include-default-customizations=false")
 	}
+	if agyTelemetryDisabled() {
+		cmd.Args = append(cmd.Args, "--disable-telemetry")
+	}
 	for _, e := range os.Environ() { // the bearer token is for relays, which are given it explicitly
 		if !strings.HasPrefix(e, "AGY_PROXY_TOKEN=") {
 			cmd.Env = append(cmd.Env, e)

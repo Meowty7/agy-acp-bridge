@@ -812,6 +812,24 @@ func waitResult(r *http.Request, run *run, p *parked, owner string, reply func(a
 	}
 }
 
+// parseAgyTelemetry parses AGY_PROXY_AGY_TELEMETRY.
+// Empty or "on" keeps telemetry enabled; "off" disables it; ok is false for other values.
+func parseAgyTelemetry(raw string) (off, ok bool) {
+	switch raw {
+	case "", "on":
+		return false, true
+	case "off":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+func agyTelemetryDisabled() bool {
+	off, _ := parseAgyTelemetry(os.Getenv("AGY_PROXY_AGY_TELEMETRY"))
+	return off
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
 		os.Exit(runRelay())
@@ -859,6 +877,13 @@ func main() {
 	if raw := os.Getenv("AGY_PROXY_COMPACT_AT"); raw != "" {
 		if _, ok := parseCompactAt(raw); !ok {
 			logf("ignoring invalid AGY_PROXY_COMPACT_AT=%q", raw)
+		}
+	}
+	if raw := os.Getenv("AGY_PROXY_AGY_TELEMETRY"); raw != "" {
+		if off, ok := parseAgyTelemetry(raw); !ok {
+			logf("ignoring invalid AGY_PROXY_AGY_TELEMETRY, using default on")
+		} else if off {
+			logf("agy telemetry disabled (--disable-telemetry)")
 		}
 	}
 	if acpMode {
