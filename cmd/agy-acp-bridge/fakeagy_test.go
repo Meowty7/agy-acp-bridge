@@ -494,7 +494,9 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 			if get(get(r, "result"), "isError") == true {
 				f.logLine("EV tool error " + name)
 			}
+			var content []any
 			if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
+				content = c
 				res[i] = toStr(get(c[0], "text"))
 			}
 			// what a model does with "still running": it waits for the result
@@ -507,11 +509,16 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 				f.logLine("EV waiting for " + m[1])
 				r := s.relay.call("tools/call", obj{{"name", "wait_result"}, {"arguments", obj{{"id", m[1]}}}})
 				res[i] = "no-answer"
+				content = nil
 				if c, _ := get(get(r, "result"), "content").([]any); len(c) > 0 {
+					content = c
 					res[i] = toStr(get(c[0], "text"))
 				}
 			}
 			f.logLine("EV result " + name + " " + res[i])
+			if len(content) > 0 {
+				f.logLine("EV mcp_content " + name + " " + stringify(content))
+			}
 		}
 		for i, c := range calls {
 			if seq {

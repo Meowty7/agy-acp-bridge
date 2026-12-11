@@ -904,6 +904,28 @@ func (r *run) flushCalls() {
 	s.tools(calls, r.usageNow())
 }
 
+func mcpToolMediaBlocks(parts []any) (blocks []any, omittedNote string) {
+	nonImage, nonDataImage := false, false
+	for _, mp := range parts {
+		if get(mp, "type") == "image_url" {
+			if img, ok := parseDataImage(imageURL(mp)); ok {
+				blocks = append(blocks, obj{{"type", "image"}, {"data", img.data}, {"mimeType", img.mime}})
+			} else {
+				nonDataImage = true
+			}
+		} else {
+			nonImage = true
+		}
+	}
+	if nonImage {
+		omittedNote += "\n\n[Non-image attachment omitted]"
+	}
+	if nonDataImage {
+		omittedNote += "\n\n[Image attachment omitted]"
+	}
+	return blocks, omittedNote
+}
+
 // resume hands a live run the next response and answers the calls OpenCode has results for.
 // notes (OpenCode's system updates that came with them) go to the model after the last result.
 func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
@@ -918,11 +940,33 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 		logf("read budget nudge sent")
 	}
 	last := -1 // the answer that carries the notes
+	sentByID := map[string]bool{}
 	for i, p := range r.awaiting {
 		if p.sent {
 			last = i
+			sentByID[p.id] = true
 		}
 	}
+	toolByID := map[string]any{}
+	mediaByID := map[string][]any{}
+	lastToolID := ""
+	for _, t := range toolMsgs {
+		if isToolMediaMessage(t) {
+			if lastToolID != "" {
+				if parts, ok := get(t, "content").([]any); ok && len(parts) > 1 {
+					mediaByID[lastToolID] = append(mediaByID[lastToolID], parts[1:]...)
+				}
+			}
+			continue
+		}
+		if id, _ := get(t, "tool_call_id").(string); sentByID[id] {
+			if _, exists := toolByID[id]; !exists {
+				toolByID[id] = t
+			}
+			lastToolID = id
+		}
+	}
+	deliveredMedia := 0
 	var keep []*parked
 	for i, p := range r.awaiting {
 		if !p.sent { // OpenCode has not seen this call yet
@@ -939,18 +983,24 @@ func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
 		if i == last && len(notes) > 0 && notes[0] != "" {
 			suffix = "\n\n" + notes[0] + suffix
 		}
-		for _, t := range toolMsgs {
-			if get(t, "tool_call_id") == p.id {
-				content := get(t, "content")
-				text = textOf(content)
-				if r.acp && isTOONSourceText(content) {
-					p.toonTextBytes = len(text)
-				}
-				break
+		if t := toolByID[p.id]; t != nil {
+			content := get(t, "content")
+			text = textOf(content)
+			if text == toolMediaPlaceholder {
+				text = toolMediaReplaced
+			} else if r.acp && isTOONSourceText(content) {
+				p.toonTextBytes = len(text)
 			}
 		}
+		imgBlocks, omittedNote := mcpToolMediaBlocks(mediaByID[p.id])
+		deliveredMedia += len(imgBlocks)
+		replyContent := []any{obj{{"type", "text"}, {"text", text + omittedNote + suffix}}}
+		replyContent = append(replyContent, imgBlocks...)
 		delete(runsByCall, p.id)
-		p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"content", []any{obj{{"type", "text"}, {"text", text + suffix}}}}}}}
+		p.reply <- obj{{"jsonrpc", "2.0"}, {"id", p.rpcID}, {"result", obj{{"content", replyContent}}}}
+	}
+	if deliveredMedia > 0 {
+		logf("tool media delivered n=%d", deliveredMedia)
 	}
 	r.awaiting = keep
 	if r.opts.noTools {

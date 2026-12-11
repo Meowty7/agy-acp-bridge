@@ -143,6 +143,34 @@ func acpHistoryImages(messages []any, oldPlainCount int) []any {
 			continue
 		}
 		parts, _ := get(m, "content").([]any)
+		if isToolMediaMessage(m) {
+			var kept []any
+			omittedAny := false
+			nonImage := false
+			for _, p := range parts[1:] {
+				if get(p, "type") == "image_url" {
+					if image := dataImageRE.FindStringSubmatch(toStr(imageURL(p))); image != nil {
+						if remaining > 0 {
+							remaining -= int64(len(image[2]))
+						}
+						omittedAny = true
+						kept = append(kept, "\n[Earlier tool image omitted]\n")
+						continue
+					}
+					kept = append(kept, p)
+				} else {
+					nonImage = true
+				}
+			}
+			if omittedAny {
+				if nonImage {
+					kept = append(kept, "\n[Non-image attachment omitted]\n")
+				}
+				// Keep non-user role in the prompt-only view so buildPrompt renders it as tool output.
+				out[i] = obj{{"role", "tool"}, {"content", kept}}
+			}
+			continue
+		}
 		var replaced []any
 		for j, p := range parts {
 			if get(p, "type") != "image_url" {
@@ -172,6 +200,9 @@ func acpHistoryImages(messages []any, oldPlainCount int) []any {
 
 // Recognize notices without asking textOf to register or write their images.
 func historyUserRequest(m any) bool {
+	if isToolMediaMessage(m) {
+		return false
+	}
 	content := get(m, "content")
 	text, _ := content.(string)
 	if parts, ok := content.([]any); ok {
@@ -253,6 +284,20 @@ func imageURL(p any) any {
 	return iu
 }
 
+func parseDataImage(u any) (acpImage, bool) {
+	if !truthy(u) {
+		return acpImage{}, false
+	}
+	m := dataImageRE.FindStringSubmatch(toStr(u))
+	if m == nil {
+		return acpImage{}, false
+	}
+	return acpImage{
+		mime: "image/" + m[1],
+		data: base64.StdEncoding.EncodeToString(base64Lenient(m[2])),
+	}, true
+}
+
 func partText(p any) string {
 	if s, ok := p.(string); ok {
 		return s
@@ -260,8 +305,8 @@ func partText(p any) string {
 	if get(p, "type") == "image_url" {
 		u := imageURL(p)
 		if acpImages != nil {
-			if m := dataImageRE.FindStringSubmatch(toStr(u)); truthy(u) && m != nil {
-				*acpImages = append(*acpImages, acpImage{"image/" + m[1], base64.StdEncoding.EncodeToString(base64Lenient(m[2]))})
+			if img, ok := parseDataImage(u); ok {
+				*acpImages = append(*acpImages, img)
 				return "\n\x00IMG" + strconv.Itoa(len(*acpImages)-1) + "\x00\n"
 			}
 		}
@@ -278,6 +323,23 @@ func partText(p any) string {
 		return toStr(t)
 	}
 	return ""
+}
+
+func toolMediaText(m any) string {
+	parts, _ := get(m, "content").([]any)
+	var b strings.Builder
+	omitted := false
+	for _, p := range parts[1:] {
+		if get(p, "type") == "image_url" {
+			b.WriteString(partText(p))
+		} else {
+			omitted = true
+		}
+	}
+	if omitted {
+		b.WriteString("\n[Non-image attachment omitted]\n")
+	}
+	return b.String()
 }
 
 func textOf(c any) string {
@@ -335,22 +397,37 @@ func buildPrompt(messages []any, hasTools, intro bool) string {
 	if hasTools && intro {
 		parts = append(parts, "System: "+toolPolicy)
 	}
+	lastToolIdx := -1
 	for _, m := range messages {
 		if !truthy(m) {
 			continue
 		}
-		content := textOf(get(m, "content"))
 		switch get(m, "role") {
 		case "system", "developer":
-			if content != "" {
+			lastToolIdx = -1
+			if content := textOf(get(m, "content")); content != "" {
 				parts = append(parts, "System: "+content)
 			}
 		case "user":
-			if content != "" {
+			if isToolMediaMessage(m) {
+				if media := toolMediaText(m); media != "" {
+					if lastToolIdx >= 0 {
+						parts[lastToolIdx] += media
+					} else {
+						parts = append(parts, "Tool result:"+media)
+					}
+				}
+				continue
+			}
+			if !isNotice(m) {
+				lastToolIdx = -1
+			}
+			if content := textOf(get(m, "content")); content != "" {
 				parts = append(parts, "User: "+content)
 			}
 		case "assistant":
-			if content != "" {
+			lastToolIdx = -1
+			if content := textOf(get(m, "content")); content != "" {
 				parts = append(parts, "Assistant: "+content)
 			}
 			calls, _ := get(m, "tool_calls").([]any)
@@ -389,10 +466,15 @@ func buildPrompt(messages []any, hasTools, intro bool) string {
 				parts = append(parts, line)
 			}
 		case "tool":
+			content := textOf(get(m, "content"))
+			if content == toolMediaPlaceholder {
+				content = toolMediaReplaced
+			}
 			if id, ok := get(m, "tool_call_id").(string); ok && parallelIDs[id] != "" {
 				content = parallelIDs[id] + " " + content
 			}
 			parts = append(parts, "Tool result: "+content)
+			lastToolIdx = len(parts) - 1
 		}
 	}
 	return strings.Join(parts, "\n\n")

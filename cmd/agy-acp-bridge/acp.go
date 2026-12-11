@@ -1618,7 +1618,7 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 		}
 		o.convID = found.id
 		o.prevSys = found.sys
-		o.deltaPrompt = resumeLatestNotice + buildPrompt(delta, false, false)
+		o.deltaPrompt = resumeLatestPrefix(delta) + buildPrompt(delta, false, false)
 	}
 	o.imgs = imgs
 	o.forbidTools(noTools)

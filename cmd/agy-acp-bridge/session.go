@@ -36,7 +36,7 @@ func hashMsg(m any) string {
 	content := get(m, "content")
 	if parts, ok := content.([]any); acpMode && ok {
 		for _, p := range parts {
-			if get(p, "type") == "image_url" {
+			if isMediaPart(p) {
 				// Prompt marker numbers depend on render order. Match the original parts
 				// so committing and looking up an image turn use the same fingerprint.
 				return sha(stringify([]any{get(m, "role"), parts, calls, id}))

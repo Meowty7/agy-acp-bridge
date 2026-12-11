@@ -294,15 +294,16 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 
 	// Resuming: trailing tool messages answer calls a live agy run is waiting on. OpenCode
 	// can put notices of its own among them (its tool catalog changed, a background command
-	// or a subagent finished): those are not a new request, they go to the model with the
-	// results.
+	// or a subagent finished) and synthetic media user messages carrying tool-result media:
+	// those are not a new request, they go to the model with the results.
 	var notes []string
-	var toolMsgs []any
+	start := len(messages)
 	for i := len(messages) - 1; i >= 0; i-- {
-		if get(messages[i], "role") == "tool" {
-			toolMsgs = append(toolMsgs, messages[i])
+		if get(messages[i], "role") == "tool" || isToolMediaMessage(messages[i]) {
+			start = i
 		} else if isNotice(messages[i]) {
 			notes = append(notes, jsTrim(textOf(get(messages[i], "content"))))
+			start = i
 		} else {
 			break
 		}
@@ -310,12 +311,20 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	for i, j := 0, len(notes)-1; i < j; i, j = i+1, j-1 {
 		notes[i], notes[j] = notes[j], notes[i]
 	}
-	for _, t := range toolMsgs {
-		if id, _ := get(t, "tool_call_id").(string); runsByCall[id] != nil {
-			run := runsByCall[id]
-			run.opts.noTools = noToolsForRequest(payload, messages, len(run.tools) > 0)
-			run.resume(toolMsgs, s, plain(messages), strings.Join(notes, "\n\n"))
-			return
+	var tail []any
+	for i := start; i < len(messages); i++ {
+		if get(messages[i], "role") == "tool" || isToolMediaMessage(messages[i]) {
+			tail = append(tail, messages[i])
+		}
+	}
+	for i := len(messages) - 1; i >= start; i-- {
+		if get(messages[i], "role") == "tool" {
+			if id, _ := get(messages[i], "tool_call_id").(string); runsByCall[id] != nil {
+				run := runsByCall[id]
+				run.opts.noTools = noToolsForRequest(payload, messages, len(run.tools) > 0)
+				run.resume(tail, s, plain(messages), strings.Join(notes, "\n\n"))
+				return
+			}
 		}
 	}
 	for _, m := range messages {
@@ -361,7 +370,7 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 				if len(current) > len(stale.msgs) {
 					newMsgs = len(current) - len(stale.msgs)
 					for _, msg := range current[len(stale.msgs):] {
-						if get(msg, "role") == "user" {
+						if get(msg, "role") == "user" && !isToolMediaMessage(msg) {
 							newUser++
 						}
 					}
@@ -478,12 +487,53 @@ func hashesPrefix(msgs, prefix []any) bool {
 	return true
 }
 
+const (
+	toolMediaHeader      = "Attached media from tool result:"
+	toolMediaPlaceholder = "Media attached in the following user message."
+	toolMediaReplaced    = "Media attached below."
+)
+
+func isMediaPart(p any) bool {
+	switch get(p, "type") {
+	case "image_url", "file", "input_audio":
+		return true
+	default:
+		return false
+	}
+}
+
+// isToolMediaMessage recognizes OpenCode's synthetic user message carrying tool-result
+// media: role "user", >1 content parts, first part text == "Attached media from tool result:",
+// and all remaining parts are media.
+func isToolMediaMessage(m any) bool {
+	if get(m, "role") != "user" {
+		return false
+	}
+	parts, ok := get(m, "content").([]any)
+	if !ok || len(parts) <= 1 {
+		return false
+	}
+	if get(parts[0], "type") != "text" {
+		return false
+	}
+	t, ok := get(parts[0], "text").(string)
+	if !ok || t != toolMediaHeader {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if !isMediaPart(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // isNotice: a user message that is one of OpenCode's own notices, not something the user
 // said: a single <system-update>, <shell …>, <subagent …> or a recognized
 // <background-result …> element. Taken for a new request, each one threw away the turn waiting on its tool
 // results and replayed the whole history into a new session.
 func isNotice(m any) bool {
-	if get(m, "role") != "user" {
+	if get(m, "role") != "user" || isToolMediaMessage(m) {
 		return false
 	}
 	t := jsTrim(textOf(get(m, "content")))
@@ -519,7 +569,7 @@ func noToolsAsked(messages []any) bool {
 		return false
 	}
 	last := messages[len(messages)-1]
-	if get(last, "role") != "user" {
+	if get(last, "role") != "user" || isToolMediaMessage(last) {
 		return false
 	}
 	text := textOf(get(last, "content"))
@@ -528,7 +578,7 @@ func noToolsAsked(messages []any) bool {
 			return false
 		}
 		previous := messages[len(messages)-2]
-		return get(previous, "role") == "user" && isCompactionPrompt(textOf(get(previous, "content")))
+		return get(previous, "role") == "user" && !isToolMediaMessage(previous) && isCompactionPrompt(textOf(get(previous, "content")))
 	}
 	return isCompactionPrompt(text)
 }
@@ -585,13 +635,29 @@ func resumeSysUpdate(convID, convSys, sys, sysNow string) string {
 	return diffMsg + "\n\n"
 }
 
+func hasUserMessage(msgs []any) bool {
+	for _, m := range msgs {
+		if get(m, "role") == "user" && !isToolMediaMessage(m) && !isNotice(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func resumeLatestPrefix(delta []any) string {
+	if hasUserMessage(delta) {
+		return resumeLatestNotice
+	}
+	return ""
+}
+
 // resumePrompt is what a resumed conversation is sent: only the new messages.
 // Any instruction the user gives is the newest turn; say so, or a resumed conversation
 // keeps following whatever it settled into and the new instruction gets ignored.
 // Re-send the system prompt only when it changes,
-// but always say that the newest instruction wins.
+// but always say that the newest instruction wins when a user message is present.
 func resumePrompt(found *conv, sys, sysNow string, delta []any) string {
-	return resumeSysUpdate(found.id, found.sys, sys, sysNow) + resumeLatestNotice + buildPrompt(delta, false, false)
+	return resumeSysUpdate(found.id, found.sys, sys, sysNow) + resumeLatestPrefix(delta) + buildPrompt(delta, false, false)
 }
 
 // handleMcp is a minimal MCP streamable-HTTP server (JSON responses only).

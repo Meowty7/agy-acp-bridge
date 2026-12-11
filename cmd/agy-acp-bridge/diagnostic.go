@@ -37,7 +37,7 @@ func abandonReason(msgs, recorded []any, live map[string]bool) string {
 		}
 	}
 	for _, m := range msgs[last+1:] {
-		if isNotice(m) {
+		if isNotice(m) || isToolMediaMessage(m) {
 			continue
 		}
 		switch get(m, "role") {
