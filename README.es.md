@@ -17,7 +17,7 @@ Ambas opciones requieren la CLI oficial `agy`, autenticada y en el `PATH`.
 El plugin requiere además OpenCode V2, Git en el `PATH` y acceso a GitHub para la URL `github:`.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"
 ```
 
 Para instalarlo solo en un proyecto, consulta la [configuración del plugin por proyecto](docs/configuration.md#install-and-run).
@@ -47,30 +47,53 @@ por defecto. Para Windows, OpenCode manual, tokens y systemd, consulta la
 
 ## Cómo funciona
 
-Desde v0.3.2, ACP lean es el modo predeterminado tanto para el puente independiente como para el
-plugin de OpenCode. Usa `AGY_PROXY_ACP_LEAN=0` para volver al ACP estándar o `AGY_PROXY_BACKEND=print`
-para usar el modo independiente anterior. TOON es experimental y solo se activa para los resultados
-ACP aptos de las herramientas del cliente que se enumeren por su nombre exacto en
-`AGY_PROXY_TOON_TOOLS`. Consulta la
-[configuración de ACP](docs/configuration.md#acp-backend) y los
-[resultados de herramientas](docs/configuration.md#tool-results).
-Define `AGY_PROXY_AGY_TELEMETRY=off` para iniciar `agy` con `--disable-telemetry` (desactiva las
-analíticas de trayectoria y los registros de eventos; los prompts siguen yendo a Google para la
-generación); consulta la [configuración del servidor](docs/configuration.md#server).
-Define `AGY_PROXY_COMPACT_AT` (por ejemplo `250K`) para compactar las sesiones Gemini entre turnos
-cuando alcancen ese tamaño; está desactivado por defecto, así que agy compacta por su cuenta cerca de
-512K tokens. Solo funciona cuando agy ofrece `/compact` — en ACP estándar (`AGY_PROXY_ACP_LEAN=0`),
-no en ACP lean (el predeterminado), donde el puente registra una vez por sesión que la compactación
-no está disponible; con OpenCode en modo lean, usa en su lugar la compactación propia de OpenCode
-(`compaction.buffer` en `opencode.json`, por ejemplo `750000` para compactar modelos con ventana de
-1M cerca de 250K). Consulta la [configuración de ACP](docs/configuration.md#acp-backend).
-La compactación en segundo plano de OpenCode (`compaction.background`, activa por defecto) conserva
-todo lo ocurrido desde el resumen junto a este, por lo que cada compactación recarga un historial
-grande sin caché en una nueva sesión de agy (60–190K tokens observados, 16–120 s) mientras el
-resumen sigue esperando al turno en curso en la misma sesión; como opción para compactaciones más
-cortas y baratas, puedes configurar `"compaction": { "background": false }` en `opencode.json`
-(OpenCode conserva entonces unos `compaction.keep.tokens`, 15K por defecto, junto al resumen, a
-cambio de esperar al resumen al alcanzar el umbral).
+OpenCode envía la conversación completa en cada petición. El puente mantiene un proceso
+`agy acp`, da a cada conversación su propia sesión de agy y solo le envía los mensajes que todavía
+no ha visto. Las herramientas se ejecutan en OpenCode con sus propios permisos: agy las llama a
+través de un relay MCP del puente. Desde v0.3.2 el puente usa ACP lean por defecto, así que agy
+solo ofrece al modelo las herramientas de OpenCode, no las suyas. Los detalles están en
+[cómo funciona](docs/how-it-works.md).
+
+## Ajustes recomendados de OpenCode
+
+El plugin declara una ventana de 1M de tokens para los modelos Gemini, así que OpenCode no compacta
+hasta cerca de 850K y agy compacta antes, hacia 512K. Hasta entonces, cada llamada al modelo vuelve a
+leer todo el contexto. Para compactar antes y que cada compactación sea corta, añade esto a
+`opencode.json`:
+
+```jsonc
+{
+  "compaction": {
+    "buffer": 750000,
+    "background": false
+  }
+}
+```
+
+- `buffer: 750000` compacta los modelos con ventana de 1M hacia los 250K tokens. Los modelos con
+  una ventana de 750K o menos lo ignoran y mantienen el valor por defecto de OpenCode.
+- `background: false` escribe el resumen cuando toca compactar. Con este puente, un resumen escrito
+  en segundo plano espera igualmente al turno en curso en la misma sesión de agy, y todo lo que pasa
+  después de empezarlo se conserva junto a él, así que en nuestras mediciones cada compactación
+  recargaba 60–190K tokens en una sesión nueva de agy. Sin resúmenes en segundo plano, OpenCode
+  conserva unos 15K tokens recientes.
+
+Los dos ajustes se aplican a todos los modelos de OpenCode. Consulta la
+[configuración de compactación](https://opencode.ai/docs/compaction/) de OpenCode.
+
+## Ajustes opcionales
+
+Defínelos en el entorno con el que arranca OpenCode (plugin) o en el del puente (independiente).
+
+| Variable | Efecto |
+| --- | --- |
+| `AGY_PROXY_AGY_TELEMETRY=off` | Inicia `agy` con `--disable-telemetry`: no envía a Google analíticas de trayectoria ni registros de eventos. Los prompts siguen yendo a Google para generar las respuestas. |
+| `AGY_PROXY_TOON_TOOLS` | Experimental. Convierte a TOON los resultados aptos de las herramientas del cliente indicadas ([resultados de herramientas](docs/configuration.md#tool-results)). |
+| `AGY_PROXY_ACP_LEAN=0` | ACP estándar: agy mantiene sus herramientas y comandos propios. |
+| `AGY_PROXY_COMPACT_AT` | Solo ACP estándar: compacta una sesión Gemini entre turnos cuando alcanza ese tamaño, por ejemplo `250K`. En ACP lean agy no ofrece `/compact`; usa la compactación de OpenCode. |
+| `AGY_PROXY_BACKEND=print` | Backend independiente anterior (`agy -p`). |
+
+Todos los ajustes están en la [guía de configuración](docs/configuration.md).
 
 ## Rendimiento
 

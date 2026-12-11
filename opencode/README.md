@@ -17,7 +17,7 @@ bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.3
 
 Run `agy-acp-bridge opencode-config` to print the OpenCode V2 provider block. To use this
 folder as an OpenCode V2 plugin instead, run
-`opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode"`; no package
+`opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"`; no package
 manager is needed. See
 [Quick start with OpenCode](https://github.com/Meowty7/agy-acp-bridge#quick-start-with-opencode).
 

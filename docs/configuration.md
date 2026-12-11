@@ -67,7 +67,7 @@ that project's `opencode.json`:
 
 ```json
 {
-  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode"]
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"]
 }
 ```
 
@@ -151,7 +151,7 @@ Use a free plugin port to start this binary instead of reusing a bridge. For exa
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.3::path:opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode",
       "options": {
         "port": 8791,
         "providerID": "antigravity-lean-test"
