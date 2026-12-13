@@ -22,8 +22,7 @@ The plugin additionally requires OpenCode V2, Git on `PATH` and GitHub access fo
 opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
 ```
 
-This registers **Antigravity** over HTTP. If you already use `^0.3.8`, change the version
-in your existing plugin entry to `^0.4.0` and reload OpenCode. See
+Select **Antigravity** in OpenCode to use the HTTP bridge. See
 [project-only installation](docs/configuration.md#project-only-plugin) and
 [optional HTTP turn handling](docs/configuration.md#opencode-turn-handling-opt-in).
 
