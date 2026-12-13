@@ -186,6 +186,8 @@ export default Plugin.define({
     }
     if (native) {
       const pkg = "@meowty7/agy-acp-bridge";
+      // OpenCode 2.5.1 caches SDKs and models across plugin reloads, even after cleanup.
+      const sdkInstance = crypto.randomUUID();
       const sdk = createNative({ provider: providerKey });
       await ctx.aisdk.hook("sdk", (event) => {
         if (event.package === pkg) event.sdk = sdk;
@@ -199,6 +201,7 @@ export default Plugin.define({
             name: "Antigravity Native",
             activation: "enabled",
             package: `aisdk:${pkg}`,
+            settings: { agySdkInstance: sdkInstance },
           },
           models: buildModels(providerID),
         });

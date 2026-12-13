@@ -103,6 +103,30 @@ test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", asyn
   await cleanup();
 });
 
+test("a native plugin reload cannot reuse a disposed SDK from OpenCode's location cache", async (t) => {
+  const cache = new Map();
+  async function load() {
+    const fake = fakeCtx({ options: { native: true } });
+    let hook;
+    fake.ctx.aisdk = { hook: (name, handler) => { if (name === "sdk") hook = handler; } };
+    const { cleanup } = await runSetup(fake);
+    const { id, package: pkg, settings, headers, body } = fake.adds[0].info;
+    // OpenCode 2.5.1 checks this cache before running the SDK hook.
+    const key = JSON.stringify({ id, pkg, settings, headers, body });
+    if (!cache.has(key)) {
+      const event = { package: pkg.slice(6) };
+      await hook(event);
+      cache.set(key, event.sdk);
+    }
+    return { sdk: cache.get(key), cleanup };
+  }
+  const first = await load();
+  await first.cleanup();
+  const second = await load();
+  t.after(second.cleanup);
+  assert.notEqual(second.sdk, first.sdk);
+});
+
 // Runs setup with fetch and the bridge launcher stubbed out: a manual provider
 // must return before any of that, and the managed case answers the bridge
 // probe from this process instead of a real bridge.
