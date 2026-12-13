@@ -5,16 +5,7 @@ import { continuation, digest, prompts, request, resultIndex, toolResult } from 
 
 const aborted = () => new DOMException("Aborted", "AbortError");
 const safeError = (err) => err instanceof BridgeError || err?.name === "AbortError" ? err : new BridgeError();
-
-function usage({ inputTokens, cachedReadTokens = 0, outputTokens } = {}, used) {
-  return {
-    inputTokens: {
-      total: inputTokens === undefined ? used : inputTokens + cachedReadTokens,
-      noCache: inputTokens, cacheRead: cachedReadTokens, cacheWrite: undefined,
-    },
-    outputTokens: { total: outputTokens, text: undefined, reasoning: undefined },
-  };
-}
+const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 // agy reports API retries in the text stream. Never publish the diagnostic body.
 class Warnings {
@@ -50,6 +41,7 @@ class Warnings {
 class Step {
   serial = 0;
   answer = "";
+  outputBytes = 0;
 
   constructor(controller, signal, cancel) {
     this.controller = controller;
@@ -68,6 +60,7 @@ class Step {
 
   delta(type, delta) {
     if (!delta) return;
+    this.outputBytes += Buffer.byteLength(delta);
     if (type === "text") this.answer += delta;
     this.fragment(type);
     this.controller.enqueue({ type: `${type}-delta`, id: String(this.serial), delta });
@@ -150,10 +143,39 @@ class Session {
   offer() {
     if (!this.step || !this.queue.length) return;
     this.step.delta("text", this.warnings.read("", true));
-    this.step.finish("tool-calls", usage(undefined, this.used), this.queue[0].call);
+    this.hasTools = true;
+    this.step.finish("tool-calls", this.usage(), this.queue[0].call);
     this.parked = this.step;
     this.step = undefined;
     this.timeout(180000);
+  }
+
+  // OpenCode uses the last step's input + output as its context window. ACP's
+  // final usage adds up all model calls, including repeated reads of the same prefix.
+  usage(raw) {
+    const used = this.used;
+    this.used = undefined;
+    const single = this.hasTools ? undefined : raw;
+    let output = tokenCount(single?.outputTokens);
+    let cacheRead = tokenCount(single?.cachedReadTokens);
+    let noCache = tokenCount(single?.inputTokens);
+    let total;
+    if (used !== undefined) {
+      // As in the HTTP bridge, estimate only the split when ACP gives no step breakdown.
+      output = Math.min(used, output ?? Math.ceil(this.step.outputBytes / 4));
+      total = used - output;
+      cacheRead = Math.min(total, cacheRead ?? this.previousUsed ?? 0);
+      noCache = total - cacheRead;
+      this.previousUsed = used;
+    } else if (noCache !== undefined) {
+      cacheRead ??= 0;
+      total = noCache + cacheRead;
+    }
+    return {
+      inputTokens: { total, noCache, cacheRead, cacheWrite: undefined },
+      outputTokens: { total: output, text: undefined, reasoning: undefined },
+      raw,
+    };
   }
 
   // ACP permissions and MCP discovery share this array. A running prompt can lose
@@ -176,7 +198,9 @@ class Session {
     if (!this.running || this.closed) return;
     if (this.step) this.timeout(1800000);
     const text = update.content?.text;
-    if (update.sessionUpdate === "usage_update") this.used = update.used;
+    if (update.sessionUpdate === "usage_update" && tokenCount(update.used)) {
+      this.used = update.used;
+    }
     if (update.sessionUpdate === "agent_message_chunk" && text) {
       const delta = this.warnings.read(text);
       if (!this.priming) this.step?.delta("text", delta);
@@ -205,6 +229,8 @@ class Session {
     this.running = true;
     for (const prompt of turns) {
       this.priming = prompt !== turns.at(-1);
+      this.used = undefined;
+      this.hasTools = false;
       this.warnings = new Warnings();
       this.timeout(1800000);
       const result = await this.acp.rpc("session/prompt", { sessionId: this.acp.id, prompt });
@@ -215,7 +241,7 @@ class Session {
       this.running = false;
       this.step.delta("text", tail);
       this.history.answer = digest(this.step.answer.trim());
-      this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", usage(result.usage, this.used));
+      this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", this.usage(result.usage));
       this.step = undefined;
       if (this.key) this.timeout(600000);
       else this.close();

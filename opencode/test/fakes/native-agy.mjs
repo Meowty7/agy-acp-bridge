@@ -88,7 +88,10 @@ async function handle({ method, id, params }) {
         text(`⚠ API error (attempt ${i}): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\n`);
       }
     }
-    update("usage_update", { used: 121, size: 1048576 });
+    const metered = input.includes("METER_TOOL_TEST");
+    const missing = input.includes("MISSING_USAGE");
+    update("usage_update", { used: 0, size: 1048576 });
+    if (!missing) update("usage_update", { used: metered ? 12156 : 121, size: 1048576 });
     if (input.includes("PARK_TEST")) {
       const value = await mcp("tools/call", { name: "shell", arguments: { command: "sleep 30", description: "Wait for cancellation" } });
       log(value ? "unexpected-resume" : "cancelled-rpc");
@@ -104,6 +107,11 @@ async function handle({ method, id, params }) {
       } else {
         const result = await mcp("tools/call", { name: "read", arguments: args });
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
+        if (metered) {
+          if (!missing) update("usage_update", { used: 12260, size: 1048576 });
+          await mcp("tools/call", { name: "read", arguments: { path: "second.txt" } });
+          if (!missing) update("usage_update", { used: 12318, size: 1048576 });
+        }
         if (input.includes("REVOKE_TOOL_TEST")) {
           if (await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read" })) log("unsafe");
           const retry = await mcp("tools/call", { name: "read", arguments: args });
@@ -115,7 +123,15 @@ async function handle({ method, id, params }) {
       update("agent_thought_chunk", { content: { type: "text", text: "thinking" } });
       text(input.includes("FIRST_TEST") ? "one" : "two");
     }
-    reply(id, { stopReason: "end_turn", usage: { inputTokens: 20, cachedReadTokens: 100, outputTokens: 1 } });
+    const usage = metered
+      ? { inputTokens: 16397, cachedReadTokens: 20091, outputTokens: 246, thoughtTokens: 134, totalTokens: 36734 }
+      : { inputTokens: 20, cachedReadTokens: 100, outputTokens: 1 };
+    if (input.includes("PARTIAL_USAGE")) {
+      delete usage.outputTokens;
+      delete usage.inputTokens;
+      usage.cachedReadTokens = -1;
+    }
+    reply(id, { stopReason: "end_turn", usage });
   } else if (id !== undefined) reply(id, {});
 }
 const lines = createInterface({ input: process.stdin });

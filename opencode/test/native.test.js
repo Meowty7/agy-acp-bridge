@@ -82,6 +82,62 @@ test("native tool calls resume the original ACP prompt with text and media", asy
   assert.equal(events().filter((e) => e === "prompt").length, 1);
 });
 
+async function twoReads(model, prompt) {
+  const req = { ...request(prompt), tools: [read] };
+  const usages = [];
+  for (let i = 0; i < 3; i++) {
+    const parts = await stream(model, req);
+    usages.push(parts.at(-1).usage);
+    if (i === 2) {
+      assert.equal(text(parts), "ok");
+      break;
+    }
+    const call = parts.find((p) => p.type === "tool-call");
+    req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+      type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+      output: { type: "text", value: "SYNTHETIC_OK" },
+    }] });
+  }
+  return usages;
+}
+
+test("each tool step reports its own context occupancy, not cumulative ACP consumption", async (t) => {
+  const { model } = await fixture(t);
+  const steps = await twoReads(model, [user("METER_TOOL_TEST")]);
+  assert.deepEqual(steps.map(({ inputTokens: input, outputTokens: output }) =>
+    input.noCache + input.cacheRead + output.total), [12156, 12260, 12318]);
+  for (const { inputTokens: input, outputTokens: output } of steps) {
+    assert.equal(input.total, input.noCache + input.cacheRead);
+    assert.ok(input.noCache >= 0 && input.cacheRead >= 0 && output.total >= 0);
+  }
+  assert.equal(steps.at(-1).raw.totalTokens, 36734);
+  assert.equal(steps.at(-1).raw.cachedReadTokens, 20091);
+  assert.equal(steps.at(-1).raw.thoughtTokens, 134);
+});
+
+test("partial ACP counters cannot corrupt occupancy or invent an unmeasured prompt", async (t) => {
+  const { model } = await fixture(t);
+  const { usage } = await model.doGenerate(request([user("PARTIAL_USAGE")], "generate"));
+  assert.equal(usage.inputTokens.cacheRead, 0);
+  assert.equal(usage.inputTokens.noCache + usage.outputTokens.total, 121);
+  const missing = await model.doGenerate(request([user("PARTIAL_USAGE MISSING_USAGE")], "generate"));
+  assert.equal(missing.usage.inputTokens.total, undefined);
+  assert.equal(missing.usage.inputTokens.noCache, undefined);
+});
+
+test("without an occupancy update only a single-step turn can use final usage directly", async (t) => {
+  const { model, events } = await fixture(t);
+  const first = user("FIRST_TEST");
+  await stream(model, { ...request([first]), tools: [read] });
+  const steps = await twoReads(model, [first, assistant("one"), user("MISSING_USAGE METER_TOOL_TEST")]);
+  assert.equal(events().filter((e) => e === "init").length, 1);
+  assert.deepEqual(steps.map((u) => u.inputTokens.total), [undefined, undefined, undefined]);
+  assert.equal(steps.at(-1).raw.totalTokens, 36734);
+  const single = await model.doGenerate(request([user("MISSING_USAGE")], "generate"));
+  assert.equal(single.usage.inputTokens.total, 120);
+  assert.equal(single.usage.outputTokens.total, 1);
+});
+
 test("compaction cannot take over a pending tool; unknown tool results cannot satisfy it", async (t) => {
   const { model, events } = await fixture(t);
   const req = { ...request([user("TOOL_TEST")]), tools: [read] };
