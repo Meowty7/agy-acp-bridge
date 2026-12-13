@@ -28,9 +28,11 @@ with the full history. As an exception, switching between `gemini-4-*` models re
 with `session/set_model`; if that fails, the bridge starts a new session. Sessions are reopened
 with `session/resume`, then `session/load`. ACP session IDs and message hashes are cached
 across bridge restarts; the cache contains no message content and can be disabled with
-`AGY_PROXY_SESSION_FILE=off`. OpenCode summary requests are answered in the same session
-without being saved to the conversation. Applying the resulting summary changes the history
-and can require a new ACP session.
+`AGY_PROXY_SESSION_FILE=off`. OpenCode summaries normally reuse the session without
+updating the saved conversation. When the main turn is waiting for a tool result,
+an explicit `compaction` request uses the supplied history in a temporary session
+without tools. This lets OpenCode finish the summary before sending the result.
+Applying the summary changes the history and can require a new ACP session.
 
 Sessions register one MCP server only when the client provides tools. In standard ACP, agy loads
 the schemas eagerly and sees the tools directly; OpenCode receives `tool_calls`. In lean ACP, agy

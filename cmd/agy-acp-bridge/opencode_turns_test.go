@@ -97,15 +97,15 @@ func TestACPExplicitPrimarySkipsSummaryHeuristics(t *testing.T) {
 	})
 }
 
-// The compaction header is a tool-free summary request that waits for a live turn
-// without consuming its pending tool results or killing it.
-func TestACPCompactionKindWaitsForLiveToolWithoutConsumingIt(t *testing.T) {
-	savedBusy := acpBusyTimeout
-	acpBusyTimeout = 150 * time.Millisecond
-	t.Cleanup(func() { acpBusyTimeout = savedBusy })
+// OpenCode can block on compaction before sending the next primary request.
+func TestACPCompactionKindBeforeToolContinuation(t *testing.T) {
+	savedCompact := acpCompactTimeout
+	acpCompactTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { acpCompactTimeout = savedCompact })
 
 	logs := captureLog(t)
 	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
+	acpSlots = 1
 
 	u0, a0 := um("MODE:echo <<init>>"), am("init")
 	if r := parseReply(t, postH(e, "k", body("["+u0+"]", toolsA))); r.text != "init" {
@@ -121,28 +121,29 @@ func TestACPCompactionKindWaitsForLiveToolWithoutConsumingIt(t *testing.T) {
 	// may reach the parked run, and the request must not kill it.
 	compMsgs := "[" + u0 + "," + a0 + "," + u1 + "," + assistantCalls(r1.calls) + "," +
 		toolJSON(r1.calls[0].id, "must-not-be-consumed") + "," + um("summarize this") + "]"
-	type answer struct {
-		code int
-		out  string
+	for _, tc := range []struct{ messages, tools, want string }{
+		{compMsgs, toolsA, "must-not-be-consumed"},
+		// A shorter compaction request can omit the retained tail and tool catalog.
+		{"[" + u0 + "," + a0 + "," + um("summarize prefix") + "]", "", "summarize prefix"},
+	} {
+		sum := parseReply(t, postH(e, "k", body(tc.messages, tc.tools),
+			"X-Agy-Request-Kind", "compaction", "X-Agy-Structured-Errors", "1"))
+		if sum.finish != "stop" || sum.text == "" || len(sum.calls) != 0 {
+			t.Fatalf("compaction blocked before continuation: %s\nlogs:\n%s", sum.raw, logs())
+		}
+		pts := promptTexts(e)
+		last := pts[len(pts)-1]
+		if !strings.Contains(last, "MODE:echo <<init>>") || !strings.Contains(last, tc.want) || !strings.Contains(last, noToolsNote) {
+			t.Fatalf("missing history or tool restriction: %q", last)
+		}
 	}
-	compCh := make(chan answer, 1)
-	go func() {
-		code, out, _ := do(e.t, e.ts, "POST", "/v1/chat/completions", body(compMsgs, toolsA),
-			"X-Opencode-Session-Id", "k", "X-Agy-Request-Kind", "compaction")
-		compCh <- answer{code, out}
-	}()
-
-	waitFor(t, "the summary request waiting on the busy session", func() bool {
-		s := acpSess["fake-1"]
-		return s != nil && s.users == 2
-	})
-	time.Sleep(250 * time.Millisecond)
 
 	mu.Lock()
 	parked := runsByCall[r1.calls[0].id]
+	intact := parked != nil && !parked.done && len(sessions["k"]) == 1 && sessions["k"][0].id == "fake-1"
 	mu.Unlock()
-	if parked == nil || parked.done {
-		t.Fatalf("compaction killed the parked turn: %v\nlogs:\n%s", parked, logs())
+	if !intact {
+		t.Fatalf("compaction displaced the parked turn:\n%s", logs())
 	}
 
 	// The real result still belongs to the original turn.
@@ -151,24 +152,18 @@ func TestACPCompactionKindWaitsForLiveToolWithoutConsumingIt(t *testing.T) {
 	if r1Res.finish != "stop" || r1Res.text != "[A-result]" {
 		t.Fatalf("the parked turn lost its result: %+v\nlogs:\n%s", r1Res, logs())
 	}
-	comp := <-compCh
-	if comp.code != 200 {
-		t.Fatalf("compaction status %d: %s", comp.code, comp.out)
-	}
-	rSum := parseReply(t, comp.out)
-	if rSum.finish != "stop" {
-		t.Fatalf("compaction: %+v\nlogs:\n%s", rSum, logs())
-	}
-
 	out := logs()
 	if strings.Contains(out, "replaced by a newer request") || strings.Contains(out, "still busy") {
 		t.Fatalf("compaction killed or timed out the live turn:\n%s", out)
 	}
-	if !strings.Contains(out, "summary request answered on conv fake-1, not committed") {
-		t.Fatalf("missing summary log:\n%s", out)
+	opened := e.in("session/new")
+	if len(opened) != 3 || len(e.in("session/cancel")) != 0 {
+		t.Fatalf("new=%d cancel=%d", len(opened), len(e.in("session/cancel")))
 	}
-	if len(e.in("session/new")) != 1 || len(e.in("session/cancel")) != 0 {
-		t.Fatalf("new=%d cancel=%d", len(e.in("session/new")), len(e.in("session/cancel")))
+	for _, p := range opened[1:] {
+		if len(get(p, "mcpServers").([]any)) != 0 {
+			t.Fatal("compaction allocated an MCP server")
+		}
 	}
 }
 

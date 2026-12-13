@@ -38,7 +38,7 @@ The `AGY_PROXY_` prefix comes from the project's earlier name and keeps existing
 | `AGY_PROXY_CALL_HOLD_MS` | `150000` | A tool call still running after this long answers "Still running" with an id for `wait_result` (agy drops MCP calls after three minutes). |
 | `AGY_PROXY_COMPACT_AT` | off | Token threshold (integer with optional `K` or `M` suffix, e.g. `250K`, `0.25M`, `250000`) for automatic background compaction between turns. ACP backend and `gemini-4-*` models only, and only when agy offers `/compact` (standard ACP with `AGY_PROXY_ACP_LEAN=0`, not lean ACP, the default); empty, `0`, or invalid disables it (invalid values log one startup warning). With OpenCode in lean mode, use OpenCode's own compaction instead (`compaction.buffer` in `opencode.json`, e.g. `750000` to compact 1M-window models at about 250K). Runs `/compact` after the turn reply is sent while holding the session busy so the next request waits; after compacting, the next turn records `postCompact` (`acp <id8> after compaction ctx=<n>`) and the next compaction requires `ctx >= threshold` and `ctx >= postCompact + threshold/2`. Logs `acp <id8> compacting ctx=<n> threshold=<n>`, `acp <id8> compacted in=<n> cached=<n> out=<n> ms=<n>`, `acp <id8> after compaction ctx=<n>`, `acp <id8> compaction failed: <reason>`, or (once per session when unavailable) `acp <id8> compaction unavailable: agy does not offer /compact for this agent`, all without message content. |
 
-OpenCode's background compaction (`compaction.background`, on by default) writes the summary ahead of time and then keeps everything since that point beside it, so with this bridge each compaction reloads a large uncached history into a new agy session (observed 60–190K tokens, 16–120 s) while the summary still waits for the running turn in the same agy session. As an option, users who prefer shorter, cheaper compactions can set `"compaction": { "background": false }` in `opencode.json`: OpenCode then keeps about `compaction.keep.tokens` (15K by default) beside the summary, at the cost of waiting for the summary at the threshold.
+OpenCode's background compaction (`compaction.background`, on by default) writes the summary ahead of time and keeps everything since that point beside it. Applying the summary can reload a large uncached history into a new agy session (observed 60–190K tokens, 16–120 s). Set `"compaction": { "background": false }` in `opencode.json` to keep about `compaction.keep.tokens` (15K by default) beside the summary and wait for the summary at the threshold.
 
 ## Tool results
 
@@ -212,7 +212,8 @@ The plugin sends two headers on `/v1/chat/completions`:
 
 - `X-Agy-Request-Kind`: `primary` identifies regular turns even when the user quotes
   a summary prompt. `compaction` asks for a summary without tools or a new history
-  commit. `title` and `generate` use temporary sessions. Without a single recognized
+  commit. While a tool result is pending, `compaction` uses a temporary session
+  so the primary turn can receive the result later. `title` and `generate` use temporary sessions. Without a single recognized
   value the bridge falls back to detecting OpenCode's summary template.
 - `X-Agy-Structured-Errors: 1`: terminal failures return an `error` object with a
   numeric `code` and a sanitized `message` starting with `AGY_BRIDGE: `. A stream

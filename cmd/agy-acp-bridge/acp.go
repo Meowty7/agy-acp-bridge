@@ -1701,6 +1701,17 @@ func acpModel(c *acpChild, sess *asess, opened any, model string) error {
 // acpDispatch starts the turn for a new request (mu held), the ACP counterpart of the end
 // of dispatchChat. The system prompt goes to agy once, in the session's first prompt.
 func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTools, summaryRequest bool) {
+	if s.kind == kindCompaction {
+		// OpenCode can wait for this summary before returning a tool result.
+		// The retained tail (including that result) may be absent. Use the
+		// supplied history without waiting for the parked turn or its MCP slot.
+		for _, prev := range acpKeyRuns[key] {
+			if !prev.opts.summaryRequest && prev.sink == nil && len(prev.awaiting) > 0 {
+				key, tools = "", nil
+				break
+			}
+		}
+	}
 	if !summaryRequest && key != "" {
 		for _, prev := range append([]*run(nil), acpKeyRuns[key]...) {
 			if !prev.opts.summaryRequest {
