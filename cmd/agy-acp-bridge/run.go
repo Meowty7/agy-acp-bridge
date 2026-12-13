@@ -205,8 +205,10 @@ type startOpts struct {
 	msgs                                         []any
 	sysText                                      string // ACP: the system prompt and policy, sent as systemPrompt.append
 	refreshTools                                 bool
-	noTools                                      bool       // the request forbids tool calls: none goes to OpenCode
-	summaryRequest                               bool       // OpenCode summary request: answered in session, not committed
+	noTools                                      bool // the request forbids tool calls: none goes to OpenCode
+	summaryRequest                               bool // OpenCode summary request: answered in session, not committed
+	kind                                         requestKind
+	structured                                   bool       // X-Agy-Structured-Errors: sanitized terminal failures
 	imgs                                         []acpImage // ACP: images the prompts refer to
 }
 
@@ -237,9 +239,10 @@ type run struct {
 	// ACP backend only (see acp.go): a run is one turn on an ACP session, no process.
 	acp                                        bool
 	asess                                      *asess
-	usageFn                                    func() any // usage of the response being ended; called once per response
-	promptSent                                 bool       // session/prompt has been written, so session/cancel can follow it
-	ctxUsed                                    float64    // latest usage_update: tokens in context, and the window size
+	usageFn                                    func() any    // usage of the response being ended; called once per response
+	promptSent                                 bool          // session/prompt has been written, so session/cancel can follow it
+	cancelWrite                                chan struct{} // closed when the pending session/cancel write completes; guarded by mu
+	ctxUsed                                    float64       // latest usage_update: tokens in context, and the window size
 	ctxSize                                    float64
 	agyPrompts                                 int
 	agyInput, agyCached, agyOutput, agyThought float64
@@ -252,6 +255,9 @@ type run struct {
 	expect                                     []expected      // own calls agy announced that have not reached /mcp yet
 	seenCalls                                  map[string]bool // every ACP tool call id announced in this turn
 	batchStart                                 time.Time       // when the first call of the open batch arrived
+
+	failures   int // API error lines seen in this turn (recovered or terminal)
+	errCounted int // error lines already counted in the current held buffer
 
 	priming int // turns that only load context still to go (see promptMax): nothing they produce counts
 
@@ -427,6 +433,9 @@ func (r *run) kill(why string) {
 		r.releaseParked()
 		r.cancelPrompt()
 		r.logAgyUsage()
+		if !r.promptSent { // a prompt still in flight logs metrics once it returns
+			r.logTurnMetrics()
+		}
 	}
 	s := r.sink
 	r.sink = nil
@@ -508,8 +517,13 @@ func (o *startOpts) forbidTools(yes bool) {
 		return
 	}
 	o.noTools = true
-	o.prompt += "\n\nSystem: " + noToolsNote
-	o.fullPrompt += "\n\nSystem: " + noToolsNote
+	note := "\n\nSystem: " + noToolsNote
+	o.prompt += note
+	o.fullPrompt += note
+	if o.kind == kindCompaction {
+		// acpTurn rebuilds a resumed prompt from deltaPrompt: the note must survive there too.
+		o.deltaPrompt += note
+	}
 }
 
 // dropCall forgets a call agy gave up on (mu held). One OpenCode has not seen yet must
@@ -589,7 +603,7 @@ func (r *run) finish(err string, usage any) {
 		s := r.sink
 		r.sink = nil
 		r.killProc()
-		logf("resume failed (%s); replaying in full", jsSlice(err, 120))
+		logf("resume failed (%s); replaying in full", upstreamErrLog)
 		o.convID, o.prompt, o.sink = "", o.fullPrompt, s
 		startRun(o)
 		return
@@ -897,11 +911,22 @@ func (r *run) flushCalls() {
 			}
 		}
 	}
+	if r.acp && r.opts.structured && r.held != "" {
+		// The call is a successful response: flush ordinary warning text but
+		// discard any preceding retry diagnostics before detaching the sink.
+		r.acpSettle()
+		r.held, r.errCounted = "", 0
+	}
 	r.flushReads()
 	r.emitted = true
 	s := r.sink
 	r.sink = nil // detach: this HTTP response ends with the tool_calls
 	s.tools(calls, r.usageNow())
+	// title and generate are one-shot: a forced output tool's arguments are the response,
+	// so there is no continuation that could ever deliver a result to these calls.
+	if r.opts.kind.temporary() {
+		r.kill("")
+	}
 }
 
 func mcpToolMediaBlocks(parts []any) (blocks []any, omittedNote string) {
@@ -929,6 +954,16 @@ func mcpToolMediaBlocks(parts []any) (blocks []any, omittedNote string) {
 // resume hands a live run the next response and answers the calls OpenCode has results for.
 // notes (OpenCode's system updates that came with them) go to the model after the last result.
 func (r *run) resume(toolMsgs []any, s *sink, msgs []any, notes ...string) {
+	if r.acp {
+		// The next HTTP response can opt in independently of the first.
+		r.opts.structured = s.structured
+		if s.kind != kindAuto {
+			r.opts.kind = s.kind
+		}
+		if s.structured {
+			r.textOpen = false
+		}
+	}
 	r.sink, s.run = s, r
 	r.msgs = msgs
 	r.touch()

@@ -71,6 +71,39 @@ var (
 
 type ctxKey struct{}
 
+// requestKind is OpenCode's opt-in label for a chat request. auto means the header was
+// absent or unusable: the existing heuristics decide.
+type requestKind string
+
+const (
+	kindAuto       requestKind = ""
+	kindPrimary    requestKind = "primary"
+	kindCompaction requestKind = "compaction"
+	kindTitle      requestKind = "title"
+	kindGenerate   requestKind = "generate"
+)
+
+func (k requestKind) temporary() bool { return k == kindTitle || k == kindGenerate }
+
+// requestKindOf accepts exactly one known value.
+func requestKindOf(h http.Header) requestKind {
+	vals := h.Values("X-Agy-Request-Kind")
+	if len(vals) != 1 {
+		return kindAuto
+	}
+	switch k := requestKind(vals[0]); k {
+	case kindPrimary, kindCompaction, kindTitle, kindGenerate:
+		return k
+	}
+	return kindAuto
+}
+
+// structuredErrorsOn accepts exactly one `1`.
+func structuredErrorsOn(h http.Header) bool {
+	vals := h.Values("X-Agy-Structured-Errors")
+	return len(vals) == 1 && vals[0] == "1"
+}
+
 func isModel(m string) bool {
 	for _, x := range models {
 		if x == m {
@@ -283,6 +316,10 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	stream := truthy(get(payload, "stream"))
 	s := newSink(stream, "chatcmpl-"+uuid(), time.Now().Unix(), modelKey)
+	if acpMode {
+		s.kind = requestKindOf(r.Header)
+		s.structured = structuredErrorsOn(r.Header)
+	}
 	dispatchChat(payload, messages, model, latin1(strings.Join(r.Header.Values("X-Opencode-Session-Id"), ", ")), stream, s)
 	s.pump(w, r)
 }
@@ -292,13 +329,19 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 	mu.Lock()
 	defer mu.Unlock()
 
+	kind := s.kind
+
 	// Resuming: trailing tool messages answer calls a live agy run is waiting on. OpenCode
 	// can put notices of its own among them (its tool catalog changed, a background command
 	// or a subagent finished) and synthetic media user messages carrying tool-result media:
 	// those are not a new request, they go to the model with the results.
 	var notes []string
-	start := len(messages)
-	for i := len(messages) - 1; i >= 0; i-- {
+	end := len(messages)
+	if kind == kindCompaction || kind.temporary() {
+		end = 0 // auxiliary history must neither answer nor abandon a parked call
+	}
+	start := end
+	for i := end - 1; i >= 0; i-- {
 		if get(messages[i], "role") == "tool" || isToolMediaMessage(messages[i]) {
 			start = i
 		} else if isNotice(messages[i]) {
@@ -312,22 +355,22 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 		notes[i], notes[j] = notes[j], notes[i]
 	}
 	var tail []any
-	for i := start; i < len(messages); i++ {
+	for i := start; i < end; i++ {
 		if get(messages[i], "role") == "tool" || isToolMediaMessage(messages[i]) {
 			tail = append(tail, messages[i])
 		}
 	}
-	for i := len(messages) - 1; i >= start; i-- {
+	for i := end - 1; i >= start; i-- {
 		if get(messages[i], "role") == "tool" {
 			if id, _ := get(messages[i], "tool_call_id").(string); runsByCall[id] != nil {
 				run := runsByCall[id]
-				run.opts.noTools = noToolsForRequest(payload, messages, len(run.tools) > 0)
+				run.opts.noTools = noToolsForKind(kind, payload, messages, len(run.tools) > 0)
 				run.resume(tail, s, plain(messages), strings.Join(notes, "\n\n"))
 				return
 			}
 		}
 	}
-	for _, m := range messages {
+	for _, m := range messages[:end] {
 		if get(m, "role") == "tool" {
 			id, _ := get(m, "tool_call_id").(string)
 			if stale := runsByCall[id]; stale != nil && !stale.done {
@@ -398,9 +441,12 @@ func dispatchChat(payload any, messages []any, model, key string, stream bool, s
 			}
 		}
 	}
-	noTools := noToolsForRequest(payload, messages, len(tools) > 0)
-	summaryRequest := noToolsAsked(messages)
+	noTools := noToolsForKind(kind, payload, messages, len(tools) > 0)
+	summaryRequest := kind == kindCompaction || (kind == kindAuto && noToolsAsked(messages))
 	if acpMode {
+		if kind.temporary() {
+			key = "" // no conversation to commit to or replace
+		}
 		acpDispatch(messages, tools, model, key, s, noTools, summaryRequest)
 		return
 	}
@@ -561,6 +607,19 @@ func noToolsForRequest(payload any, messages []any, hasTools bool) bool {
 		return false
 	}
 	return hasTools && noToolsAsked(messages)
+}
+
+// noToolsForKind applies an explicit request kind before the legacy heuristics: an explicit
+// primary never counts as a summary, with or without tools already in flight; compaction is
+// always tool-free; title and generate follow tool_choice alone.
+func noToolsForKind(kind requestKind, payload any, messages []any, hasTools bool) bool {
+	switch kind {
+	case kindPrimary, kindTitle, kindGenerate:
+		return get(payload, "tool_choice") == "none"
+	case kindCompaction:
+		return true
+	}
+	return noToolsForRequest(payload, messages, hasTools)
 }
 
 // noToolsAsked recognizes the observed OpenCode compaction prompt and retry.

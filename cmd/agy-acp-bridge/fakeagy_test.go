@@ -12,11 +12,12 @@ package main
 //	  SEQ                     run the listed calls sequentially, one step after another
 //	  GHOST                   one more call of the session's own server is announced and never made
 //	builtin | global | readfile <<path>>  a permission request for run_command, mcp_opencode_read, read_file
+//	texttoolauth         text, then a tool call, then a fragmented 403 warning after its result
 //	silent               a declined built-in, then nothing (until told why)
 //	slow, hang           chunks until cancelled; nothing until cancelled
 //	die                  the process exits mid-turn
 //	apierr               agy retrying a failed API call: an error line every 100 ms, six times, until cancelled
-//	apiretry, apionce, warn  one error line then an answer; one 400 line and nothing else; text starting with ⚠ that is no error
+//	apiretry, apionce, apiauth, apiforbidden, warn  one error line then an answer; one 400 line and nothing else; a 401/403 line; text starting with ⚠ that is no error
 //	NOUSAGE              no usage_update, no usage in the result
 //	envtoken             the text is whether AGY_PROXY_TOKEN is in agy's environment
 //	USED:<n>             the usage_update `used` of the turn (default 1000 x the session's prompt count)
@@ -641,6 +642,59 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		f.text(s.id, "answer")
 	case "apionce":
 		f.text(s.id, "\n⚠ INVALID_ARGUMENT (code 400): bad schema")
+	case "apiauth":
+		f.text(s.id, "\n⚠ UNAUTHENTICATED (code 401): SECRET_401_DETAIL")
+	case "apiforbidden":
+		f.text(s.id, "\n⚠ PERMISSION_DENIED (code 403): SECRET_403_DETAIL")
+	case "lateauth":
+		f.text(s.id, "partial answer")
+		f.text(s.id, "⚠ UNAUTHENTICATED (code ")
+		f.text(s.id, "401): PRIVATE_LATE")
+	case "inlineauth":
+		f.text(s.id, "partial answer\n⚠ PERMISSION_DENIED (code 403): PRIVATE_LATE")
+	case "apiauthfrag":
+		// Fragmented warning, the diagnostic follows the complete line.
+		f.text(s.id, "\n⚠ API err")
+		f.text(s.id, "or (attempt 1): PERMISSION_DENIED (code 403): ")
+		f.text(s.id, strings.Repeat("S", 400))
+	case "apiauthsplit":
+		// The warning line completes together with a partial next line.
+		f.text(s.id, "\n⚠ API err")
+		f.text(s.id, "or (attempt 1): PERMISSION_DENIED (code 403): SECRET_403_DETAIL\nPARTIAL_403_DIAG")
+	case "apiretryfrag":
+		f.text(s.id, "\n⚠ API err")
+		f.text(s.id, "or (attempt 1): RESOURCE_EXHAUSTED (code 429): ")
+		f.text(s.id, strings.Repeat("D", 400))
+		time.Sleep(20 * time.Millisecond)
+		f.text(s.id, "\nanswer")
+	case "apirpcfail":
+		// A recognized API warning, then an RPC error with arbitrary text.
+		f.text(s.id, "\n⚠ API error (attempt 1): RESOURCE_EXHAUSTED (code 429): SECRET_API_DETAIL\n")
+		f.fail(id, "SECRET_RPC_DETAIL permission denied")
+		return
+	case "rpcfail":
+		f.fail(id, "SECRET_RPC_DETAIL permission denied")
+		return
+	case "rpcfailforge":
+		f.fail(id, "SECRET_RPC_DETAIL API error 403 FORGED: secret")
+		return
+	case "texttoolauth", "warntoolauth":
+		if mode == "warntoolauth" {
+			f.text(s.id, "⚠ careful")
+		} else {
+			f.text(s.id, "before-tool")
+		}
+		name, tcID := "mcp_"+s.slot+"_alpha", "call_alpha"
+		tc := obj{{"sessionUpdate", "tool_call"}, {"toolCallId", tcID}, {"name", name}, {"status", "pending"}, {"kind", "other"}, {"rawInput", mustParseAny(`{"x":1}`)}}
+		f.update(s.id, tc)
+		if f.permission(s.id, tc) {
+			f.logLine("EV calling " + name)
+			s.relay.call("tools/call", obj{{"name", name}, {"arguments", mustParseAny(`{"x":1}`)}})
+		}
+		f.update(s.id, obj{{"sessionUpdate", "tool_call_update"}, {"toolCallId", tcID}, {"status", "completed"}})
+		f.text(s.id, "\n⚠ API err")
+		f.text(s.id, "or (attempt 1): PERMISSION_DENIED (code 403): ")
+		f.text(s.id, "SECRET_AFTER_TOOL")
 	case "warn":
 		f.text(s.id, "⚠")
 		f.text(s.id, " careful: x\nmore")

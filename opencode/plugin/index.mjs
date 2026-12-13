@@ -23,6 +23,8 @@ const MODELS = [
   { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", context: 1000000 },
 ];
 
+const REQUEST_KINDS = new Set(["primary", "compaction", "title", "generate"]);
+
 function defaultTokenFile() {
   const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   return process.env.AGY_PROXY_TOKEN_FILE || path.join(base, "agy-proxy", "token");
@@ -146,8 +148,32 @@ export default Plugin.define({
     const opts = ctx.options ?? {};
     const providerKey = typeof opts.providerID === "string" && opts.providerID ? opts.providerID : "antigravity";
     const providerID = Provider.ID.make(providerKey);
-    const tokenFile = typeof opts.tokenFile === "string" && opts.tokenFile ? opts.tokenFile : defaultTokenFile();
 
+    if (opts.turnHandling === true && ctx.session?.hook) {
+      await ctx.session.hook(
+        "model.request",
+        (event) => {
+          if (!event.headers || !REQUEST_KINDS.has(event.kind)) return;
+          event.headers["X-Agy-Request-Kind"] = event.kind;
+          event.headers["X-Agy-Structured-Errors"] = "1";
+        },
+        { providerID },
+      );
+      await ctx.session.hook(
+        "retry",
+        (event) => {
+          const message = event.error?.message;
+          if (typeof message === "string" && message.startsWith("AGY_BRIDGE: ")) {
+            event.decision = { retry: false };
+          }
+        },
+        { providerID },
+      );
+    }
+    // OpenCode can load manual providers after plugin setup.
+    if (opts.hooksOnly === true) return;
+
+    const tokenFile = typeof opts.tokenFile === "string" && opts.tokenFile ? opts.tokenFile : defaultTokenFile();
     if (opts.port !== undefined && (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535)) {
       throw new Error("agy-acp-bridge: port must be an integer between 1 and 65535");
     }

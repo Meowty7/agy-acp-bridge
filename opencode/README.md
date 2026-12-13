@@ -27,4 +27,4 @@ manager is needed. See
 | `AGY_ACP_BRIDGE_CACHE` | Cache root. The launcher keeps one subdirectory per package version inside it. |
 | `AGY_ACP_BRIDGE_DOWNLOAD_BASE` | Mirror holding the binaries and `SHA256SUMS`. |
 
-Tests: `node --test test/launcher.test.js` (or `bun test test/launcher.test.js`).
+Run the launcher and plugin tests with `npm test` from this directory.

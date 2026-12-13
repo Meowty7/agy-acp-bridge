@@ -39,7 +39,7 @@
     "opencode"
   ],
   "scripts": {
-    "test": "node --test test/launcher.test.js"
+    "test": "node --test test/launcher.test.js test/plugin-turn-handling.test.js"
   },
   "license": "MIT"
 }

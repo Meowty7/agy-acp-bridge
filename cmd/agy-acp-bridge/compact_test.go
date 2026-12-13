@@ -65,6 +65,23 @@ func TestACPCompactDisabledByDefault(t *testing.T) {
 	}
 }
 
+func TestACPTemporarySessionsSkipBackgroundCompaction(t *testing.T) {
+	for _, kind := range []string{"title", "generate"} {
+		t.Run(kind, func(t *testing.T) {
+			e := startACP(t, "AGY_PROXY_COMPACT_AT", "1000")
+			body := `{"model":"gemini-4-neon-medium","stream":true,"messages":[` + um("MODE:echo <<ok>> USED:1200") + `]}`
+			r := parseReply(t, postH(e, "k", body, "X-Agy-Request-Kind", kind))
+			if r.text != "ok" {
+				t.Fatalf("unexpected %s response", kind)
+			}
+			e.waitLog(`"method":"session/close"`)
+			if n := len(e.in("session/prompt")); n != 1 {
+				t.Fatalf("temporary %s ran %d prompts; want one", kind, n)
+			}
+		})
+	}
+}
+
 // b) Enabled & used >= threshold: sends /compact on same sessionId, logs compacting & compacted,
 // and client receives normal HTTP response with nothing extra.
 func TestACPCompactTriggeredAtThreshold(t *testing.T) {
@@ -285,7 +302,10 @@ func TestACPCompactFailureLogsAndReleasesSession(t *testing.T) {
 		if r1.text != "first" {
 			t.Fatalf("first reply: %+v", r1)
 		}
-		waitLogSub(t, logs, "acp fake-1 compaction failed: fake compact error")
+		waitLogSub(t, logs, "acp fake-1 compaction failed")
+		if strings.Contains(logs(), "fake compact error") {
+			t.Fatal("compaction logged the upstream RPC diagnostic")
+		}
 
 		u2 := um("MODE:echo <<second>> USED:500")
 		r2 := parseReply(t, postModel(e, "k", "gemini-4-neon-medium", "["+u1+","+am("first")+","+u2+"]", ""))

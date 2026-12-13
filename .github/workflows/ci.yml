@@ -31,8 +31,8 @@ jobs:
         run: go test -race ./...
       - name: release assets (all platforms, checked tarball)
         run: scripts/release-assets.sh 0.0.0-ci "$RUNNER_TEMP/dist"
-      - name: npm launcher
-        run: node --test opencode/test/launcher.test.js
+      - name: node tests
+        run: node --test opencode/test/*.test.js
 
   macos-acp:
     runs-on: macos-latest

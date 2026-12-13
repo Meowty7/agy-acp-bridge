@@ -417,7 +417,11 @@ func (c *acpChild) permission(p any) any {
 	sess := acpSess[toStr(get(p, "sessionId"))]
 	tc := get(p, "toolCall")
 	priming := sess != nil && sess.turn != nil && sess.turn.priming > 0
+	compacting := sess != nil && sess.turn != nil && sess.turn.opts.kind == kindCompaction
 	allow := sess != nil && sess.child == c && !sess.compacting && ((!priming && acpAllowed(sess, tc)) || (priming && ownMCPCall(sess, tc)))
+	if allow && compacting && !ownMCPCall(sess, tc) {
+		allow = false // an explicit compaction turn is tool-free, even with built-ins allowed
+	}
 	if !allow && !priming && sess != nil && sess.turn != nil {
 		sess.turn.declined = append(sess.turn.declined, toStr(get(tc, "name")))
 		logf("acp %s declined %s", jsSlice(sess.id, 8), toStr(get(tc, "name")))
@@ -556,11 +560,10 @@ func (c *acpChild) onUpdate(params any) {
 		switch get(u, "sessionUpdate") {
 		case "agent_message_chunk":
 			r.held += text()
-			if n, last, ok := apiErrors(r.held); ok && n >= acpErrAttempts {
-				msg := apiErrText(last, n)
-				logf("acp %s %s, giving up after %d attempts: turn cancelled", jsSlice(r.asess.id, 8), msg, n)
-				r.cancelPrompt()
-				r.acpFinish(msg+fmt.Sprintf("; cancelled after %d attempts", n), nil)
+			scan := apiErrors(r.held, false)
+			r.countAPIErrors(scan.n)
+			if r.failAuth(scan) || r.failExhausted(scan) {
+				return
 			}
 		case "usage_update":
 			r.ctxUsed, r.ctxSize = num0(get(u, "used")), num0(get(u, "size"))
@@ -604,33 +607,103 @@ const acpErrAttempts = 3
 
 var apiErrRE = regexp.MustCompile(`^\s*⚠ (?:API error \(attempt (\d+)\): )?([A-Z][A-Z_]+) \(code (\d+)\)(?:: (.*))?$`)
 
-// apiErrors reads held text as agy's error lines: how many there are, the last one's parts,
-// and whether the text is nothing but such lines (the last line may still be being written).
-func apiErrors(held string) (n int, last []string, ok bool) {
+// apiErrScan is what one held buffer says about agy's API error lines.
+type apiErrScan struct {
+	n        int
+	last     []string
+	authLast []string // last recognized 401/403 line
+	authCode int
+	all      bool // every non-empty line is an API error line, or an unfinished one
+}
+
+// While streaming, the last line may be a fragmented error. Once the prompt
+// ends, only complete matches count: an answer can also start with ⚠.
+func apiErrors(held string, final bool) apiErrScan {
+	s := apiErrScan{all: true}
 	lines := strings.Split(held, "\n")
 	for i, l := range lines {
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
 		if m := apiErrRE.FindStringSubmatch(l); m != nil {
-			n, last = n+1, m
+			s.n, s.last = s.n+1, m
+			if c := apiErrCode(m); c == 401 || c == 403 {
+				s.authLast, s.authCode = m, c
+			}
 			continue
 		}
 		p := strings.TrimLeft(l, " \t\r")
-		if i == len(lines)-1 && (strings.HasPrefix("⚠ API error (attempt", p) || strings.HasPrefix(p, "⚠ ") && len(p) < 300) {
+		if !final && i == len(lines)-1 && (p == "⚠" || strings.HasPrefix(p, "⚠ ") && len(p) < 300) {
 			continue
 		}
-		return n, last, false
+		s.all = false
+		return s
 	}
-	return n, last, true
+	return s
 }
 
-func apiErrText(last []string, n int) string {
+func apiErrText(last []string) string {
 	s := fmt.Sprintf("API error %s %s: %s", last[3], last[2], strings.TrimSpace(last[4]))
 	if last[1] != "" {
 		s += fmt.Sprintf(" (attempt %s)", last[1])
 	}
 	return s
+}
+
+// apiErrSummary is apiErrText without the upstream's own message: only the parts that
+// may go into a log line.
+func apiErrSummary(last []string) string {
+	if len(last) < 5 {
+		return "API error"
+	}
+	s := fmt.Sprintf("API error %s %s", last[3], last[2])
+	if last[1] != "" {
+		s += fmt.Sprintf(" (attempt %s)", last[1])
+	}
+	return s
+}
+
+func apiErrCode(last []string) int {
+	if len(last) < 4 {
+		return 0
+	}
+	n, _ := strconv.Atoi(last[3])
+	return n
+}
+
+// upstreamErrLog is all an arbitrary RPC error may contribute to a log line.
+const upstreamErrLog = "upstream error"
+
+// failAuth cancels a structured turn on the first recognized 401/403, even when the
+// held text already contains something else after the error line.
+func (r *run) failAuth(scan apiErrScan) bool {
+	if !r.opts.structured || scan.authCode == 0 || len(scan.authLast) == 0 {
+		return false
+	}
+	logf("acp %s %s: turn cancelled", jsSlice(r.asess.id, 8), apiErrSummary(scan.authLast))
+	r.cancelPrompt()
+	r.acpFinishCode(apiErrText(scan.authLast), scan.authCode, nil)
+	return true
+}
+
+// failExhausted ends a turn that showed acpErrAttempts API error lines and nothing else.
+func (r *run) failExhausted(scan apiErrScan) bool {
+	if !scan.all || scan.n < acpErrAttempts || len(scan.last) == 0 {
+		return false
+	}
+	logf("acp %s %s, giving up after %d attempts: turn cancelled", jsSlice(r.asess.id, 8), apiErrSummary(scan.last), scan.n)
+	r.cancelPrompt()
+	r.acpFinishCode(apiErrText(scan.last)+fmt.Sprintf("; cancelled after %d attempts", scan.n), apiErrCode(scan.last), nil)
+	return true
+}
+
+// countAPIErrors adds the error lines seen in the current held text, so a line split
+// across several chunks counts once.
+func (r *run) countAPIErrors(n int) {
+	if n > r.errCounted {
+		r.failures += n - r.errCounted
+		r.errCounted = n
+	}
 }
 
 func (r *run) acpEmit(t string) {
@@ -645,28 +718,46 @@ func (r *run) acpEmit(t string) {
 // is held back, so a turn that is only agy retrying a failed API call shows the client
 // nothing, and is cancelled after acpErrAttempts of them.
 func (r *run) acpText(t string) {
+	// A later model call in the same ACP prompt can fail after earlier text.
+	// Only re-arm at a warning boundary, leaving ordinary chunks on the fast path.
+	if r.opts.structured && strings.Contains(t, "⚠") {
+		for line := range strings.SplitAfterSeq(t, "\n") {
+			if strings.HasPrefix(strings.TrimLeft(line, " \t\r"), "⚠") {
+				r.textOpen = false
+			}
+			r.acpChunk(line)
+			if r.done {
+				return
+			}
+		}
+		return
+	}
+	r.acpChunk(t)
+}
+
+func (r *run) acpChunk(t string) {
 	if r.textOpen {
 		r.acpEmit(t)
 		return
 	}
 	r.held += t
-	n, last, ok := apiErrors(r.held)
-	switch {
-	case !ok:
-		r.acpRelease()
-	case n >= acpErrAttempts:
-		msg := apiErrText(last, n)
-		logf("acp %s %s, giving up after %d attempts: turn cancelled", jsSlice(r.asess.id, 8), msg, n)
-		r.cancelPrompt()
-		r.acpFinish(msg+fmt.Sprintf("; cancelled after %d attempts", n), nil)
+	scan := apiErrors(r.held, false)
+	r.countAPIErrors(scan.n)
+	if r.failAuth(scan) {
+		return
 	}
+	if !scan.all {
+		r.acpRelease()
+		return
+	}
+	r.failExhausted(scan)
 }
 
 // acpRelease lets the held text through, minus error lines it starts with (agy retried
 // and then answered).
 func (r *run) acpRelease() {
 	held, rest, dropped := r.held, r.held, 0
-	r.held, r.textOpen = "", true
+	r.held, r.textOpen, r.errCounted = "", true, 0
 	for {
 		t := strings.TrimLeft(rest, " \t\r\n")
 		i := strings.Index(t, "\n")
@@ -683,20 +774,40 @@ func (r *run) acpRelease() {
 	r.acpEmit(rest)
 }
 
-// acpSettle is called when the prompt has returned: text still held is either an error
-// (returned as its message) or text to release.
-func (r *run) acpSettle() string {
+// acpHeldFailure returns a recognized API error still held, without releasing any other
+// text. That lets a recognized status win over an RPC error that follows it.
+func (r *run) acpHeldFailure() (string, int) {
 	if r.textOpen || strings.TrimSpace(r.held) == "" {
-		r.held = ""
-		return ""
+		return "", 0
 	}
-	if n, last, ok := apiErrors(r.held); ok && n > 0 {
-		msg := apiErrText(last, n)
-		logf("acp %s %s", jsSlice(r.asess.id, 8), msg)
-		return msg
+	scan := apiErrors(r.held, true)
+	r.countAPIErrors(scan.n)
+	last := scan.last
+	if scan.authCode != 0 && r.opts.structured {
+		last = scan.authLast
+	} else if !scan.all || scan.n == 0 {
+		return "", 0
+	}
+	if len(last) == 0 {
+		return "", 0
+	}
+	logf("acp %s %s", jsSlice(r.asess.id, 8), apiErrSummary(last))
+	r.errCounted = 0
+	return apiErrText(last), apiErrCode(last)
+}
+
+// acpSettle is called when the prompt has returned: text still held is either an error
+// (returned as its message and code) or text to release.
+func (r *run) acpSettle() (string, int) {
+	if r.textOpen || strings.TrimSpace(r.held) == "" {
+		r.held, r.errCounted = "", 0
+		return "", 0
+	}
+	if msg, code := r.acpHeldFailure(); msg != "" {
+		return msg, code
 	}
 	r.acpRelease()
-	return ""
+	return "", 0
 }
 
 // toolUpdate shows agy's own tool activity as reasoning text when built-ins are allowed.
@@ -775,7 +886,12 @@ func (r *run) releaseParked() {
 func (r *run) cancelPrompt() {
 	if r.asess != nil && r.promptSent && r.asess.child != nil {
 		c, id := r.asess.child, r.asess.id
-		go c.notify("session/cancel", obj{{"sessionId", id}})
+		done := make(chan struct{})
+		r.cancelWrite = done
+		go func() {
+			c.notify("session/cancel", obj{{"sessionId", id}})
+			close(done)
+		}()
 	}
 }
 
@@ -948,6 +1064,12 @@ func (r *run) acpTurn() {
 			return
 		}
 		mu.Lock()
+		cancelWrite := r.cancelWrite
+		mu.Unlock()
+		if cancelWrite != nil {
+			<-cancelWrite
+		}
+		mu.Lock()
 		close(busy)
 		sess.busy = nil
 		if sess.turn == r {
@@ -976,7 +1098,7 @@ func (r *run) acpTurn() {
 		mu.Unlock()
 		ch, err := c.start("session/prompt", obj{{"sessionId", sess.id}, {"prompt", acpBlocks(text, o.imgs)}})
 		mu.Lock()
-		r.promptSent = true
+		r.promptSent = err == nil
 		if err == nil && !o.summaryRequest && !sysRecorded && coveredEnd >= sysEnd {
 			sysRecorded = true
 			sess.sys = o.sys
@@ -993,12 +1115,16 @@ func (r *run) acpTurn() {
 		}
 		res := <-ch
 		mu.Lock()
-		if u := get(res.result, "usage"); !nullish(u) && !r.done {
+		if u := get(res.result, "usage"); !nullish(u) {
 			r.agyPrompts++
 			r.agyInput += num0(get(u, "inputTokens"))
 			r.agyCached += num0(get(u, "cachedReadTokens"))
 			r.agyOutput += num0(get(u, "outputTokens"))
 			r.agyThought += num0(get(u, "thoughtTokens"))
+		}
+		r.promptSent = false
+		if r.done && !stopped { // finished while the prompt was in flight: finish skipped metrics
+			r.logTurnMetrics()
 		}
 		mu.Unlock()
 		return res, true
@@ -1021,17 +1147,18 @@ func (r *run) acpTurn() {
 				mu.Unlock()
 				return
 			}
-			held, msg, stop := r.held, res.err, toStr(get(res.result, "stopReason"))
-			r.held = ""
-			if k, last, ok := apiErrors(held); msg == "" && ok && k > 0 {
-				msg = apiErrText(last, k)
+			msg, code := r.acpHeldFailure()
+			r.held, r.errCounted = "", 0
+			if msg == "" {
+				msg = res.err
 			}
+			stop := toStr(get(res.result, "stopReason"))
 			if msg == "" && stop != "end_turn" && stop != "max_tokens" {
 				msg = "agy stopped the turn: " + stop
 			}
 			if msg != "" {
-				logf("acp %s: loading the context failed: %s", jsSlice(sess.id, 8), jsSlice(msg, 160))
-				r.acpFinish(msg, nil)
+				logf("acp %s: loading the context failed", jsSlice(sess.id, 8))
+				r.acpFinishCode(msg, code, nil)
 				mu.Unlock()
 				return
 			}
@@ -1050,8 +1177,14 @@ func (r *run) acpTurn() {
 		mu.Lock()
 		stop := toStr(get(res.result, "stopReason"))
 		if !r.done {
-			if msg := r.acpSettle(); msg != "" && res.err == "" {
-				r.acpFinish(msg, res.result)
+			if res.err == "" {
+				if msg, code := r.acpSettle(); msg != "" {
+					r.acpFinishCode(msg, code, res.result)
+					mu.Unlock()
+					return
+				}
+			} else if msg, code := r.acpHeldFailure(); msg != "" {
+				r.acpFinishCode(msg, code, res.result)
 				mu.Unlock()
 				return
 			}
@@ -1080,7 +1213,7 @@ func (r *run) acpTurn() {
 					sess.compactPending = false
 					logf("acp %s after compaction ctx=%s", jsSlice(sess.id, 8), jsNum(r.ctxUsed))
 				}
-				if !o.noTools && !o.summaryRequest && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
+				if !o.noTools && !o.summaryRequest && !o.kind.temporary() && sess.child == c && !c.dead && strings.HasPrefix(sess.model, "gemini-4-") {
 					if threshold := acpCompactAt(); shouldCompact(sess, r.ctxUsed, threshold) {
 						if sess.compactOffered {
 							busyTransferred = true
@@ -1189,7 +1322,7 @@ func acpCompact(c *acpChild, sess *asess, busy chan struct{}, ctxUsed float64, t
 	started := time.Now()
 	ch, err := c.start("session/prompt", obj{{"sessionId", sess.id}, {"prompt", acpBlocks("/compact", nil)}})
 	if err != nil {
-		logf("acp %s compaction failed: %s", id8, jsSlice(err.Error(), 120))
+		logf("acp %s compaction failed", id8)
 		return
 	}
 	timer := time.NewTimer(acpCompactTimeout)
@@ -1203,12 +1336,12 @@ func acpCompact(c *acpChild, sess *asess, busy chan struct{}, ctxUsed float64, t
 		return
 	}
 	if res.err != "" {
-		logf("acp %s compaction failed: %s", id8, jsSlice(res.err, 120))
+		logf("acp %s compaction failed", id8)
 		return
 	}
 	stop := toStr(get(res.result, "stopReason"))
 	if stop != "end_turn" && stop != "max_tokens" {
-		logf("acp %s compaction failed: stopReason=%s", id8, stop)
+		logf("acp %s compaction failed", id8)
 		return
 	}
 	// The usage_update sent during /compact counts the compaction call itself, so the
@@ -1225,6 +1358,12 @@ func acpCompact(c *acpChild, sess *asess, busy chan struct{}, ctxUsed float64, t
 
 // acpFinish ends the turn (mu held). A turn that was already stopped has told its client.
 func (r *run) acpFinish(err string, res any) {
+	r.acpFinishCode(err, 0, res)
+}
+
+// acpFinishCode is acpFinish carrying the recognized agy API code, if any. The code is
+// what the structured response reports; the error text is only for the legacy response.
+func (r *run) acpFinishCode(err string, code int, res any) {
 	if r.done {
 		return
 	}
@@ -1243,6 +1382,9 @@ func (r *run) acpFinish(err string, res any) {
 	}
 	usage := r.usageNow()
 	r.logAgyUsage()
+	if !r.promptSent { // a prompt still in flight logs metrics once it returns, with its usage
+		r.logTurnMetrics()
+	}
 	if r.asess != nil { // numbers, 0 where agy reported none
 		u := get(res, "usage")
 		n := func(k string) string { return jsNum(num0(get(u, k))) }
@@ -1256,6 +1398,7 @@ func (r *run) acpFinish(err string, res any) {
 		if err == "" && get(res, "stopReason") == "max_tokens" {
 			reason = "length"
 		}
+		s.errCode = code
 		s.endReason(err, usage, reason)
 	}
 	acpSweep()
@@ -1267,6 +1410,20 @@ func (r *run) logAgyUsage() {
 		logf("agy usage %s prompts=%d in=%s cached=%s out=%s thought=%s", r.opts.model, r.agyPrompts,
 			jsNum(r.agyInput), jsNum(r.agyCached), jsNum(r.agyOutput), jsNum(r.agyThought))
 	}
+}
+
+// logTurnMetrics writes the one content-free line an opted-in turn leaves: context
+// occupancy next to what agy reported, with cached tokens kept apart from input.
+func (r *run) logTurnMetrics() {
+	if r.opts.kind == kindAuto && !r.opts.structured {
+		return
+	}
+	kind := r.opts.kind
+	if kind == "" {
+		kind = "auto"
+	}
+	logf("turn kind=%s ctx=%s/%s in=%s cached=%s out=%s failures=%d", kind,
+		jsNum(r.ctxUsed), jsNum(r.ctxSize), jsNum(r.agyInput), jsNum(r.agyCached), jsNum(r.agyOutput), r.failures)
 }
 
 // acpSweep forgets sessions no conversation refers to any more (mu held): they can
@@ -1441,7 +1598,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 				logf("acp %s reopened with %s", jsSlice(sess.id, 8), m)
 				break
 			}
-			logf("acp %s: %s failed: %s", jsSlice(sess.id, 8), m, jsSlice(err.Error(), 120))
+			logf("acp %s: %s failed: %s", jsSlice(sess.id, 8), m, upstreamErrLog)
 		}
 		if err == nil {
 			if err = acpModel(c, sess, res, o.model); err != nil && !o.refreshTools {
@@ -1505,7 +1662,7 @@ func acpOpen(r *run, c *acpChild, slot string) (*asess, error) {
 	res, err := c.callT("session/new", acpSystemAppend(params, systemPrompt), time.Minute)
 	if err != nil && systemPrompt != "" {
 		// the policy text did not go in through append: say it in the prompt instead
-		logf("acp session/new with systemPrompt.append failed (%s); sending it in the prompt", jsSlice(err.Error(), 120))
+		logf("acp session/new with systemPrompt.append failed (%s); sending it in the prompt", upstreamErrLog)
 		if res, err = c.callT("session/new", params, time.Minute); err == nil {
 			o.fullPrompt = "System: " + systemPrompt + "\n\n" + o.fullPrompt
 			o.prompt = o.fullPrompt
@@ -1602,7 +1759,8 @@ func acpDispatch(messages []any, tools []any, model, key string, s *sink, noTool
 	}
 	fullMessages := acpHistoryImages(messages, len(msgs)-len(delta))
 	full := buildPrompt(fullMessages, false, false)
-	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, sysBody: sysNow, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0), summaryRequest: summaryRequest}
+	o := startOpts{refreshTools: refreshTools, model: model, tools: tools, sink: s, key: key, msgs: msgs, sys: sys, sysBody: sysNow, fullPrompt: full, prompt: full, sysText: acpIntro(len(tools) > 0), summaryRequest: summaryRequest,
+		kind: s.kind, structured: s.structured}
 	if acpLean() && len(tools) > 0 {
 		o.sysText += "\n\n" + leanToolGuide(tools)
 	}

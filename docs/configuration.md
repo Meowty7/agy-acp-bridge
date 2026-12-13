@@ -1,7 +1,7 @@
 # Configuration
 
-Everything is set through environment variables. The `AGY_PROXY_` prefix is kept from the
-project's earlier name so existing setups keep working.
+Configure the server through environment variables and the OpenCode plugin through its `options`.
+The `AGY_PROXY_` prefix comes from the project's earlier name and keeps existing setups working.
 
 ## Server
 
@@ -115,6 +115,61 @@ generated provider uses port 8789; standalone defaults to 8788 when `AGY_PROXY_P
 Use `--port` to select another port and `--token-file` to select another token file. Unknown model
 IDs fall back to the bridge's default model. npm/pnpm/Bun tarball commands are in
 [`opencode/README.md`](../opencode/README.md).
+
+### OpenCode turn handling (opt-in)
+
+With a matching plugin and ACP bridge built from this checkout, set `turnHandling` on
+the plugin entry in `opencode.json`. For example, with an existing manual provider:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/agy-acp-bridge/opencode",
+      "options": { "providerID": "antigravity", "turnHandling": true, "hooksOnly": true }
+    }
+  ]
+}
+```
+
+Use the ID of the provider that points to this bridge. Keep the existing `providers`
+entry. `hooksOnly` skips provider registration, token lookup and bridge startup.
+Use it for manual providers because they may not be visible during plugin setup.
+Upgrade the running bridge before enabling the hooks. Remove the plugin entry to
+revert a manual setup.
+
+If the plugin manages your bridge, add only `"turnHandling": true` to its existing
+options. Remove that option to restore the default behavior.
+
+The plugin sends two headers on `/v1/chat/completions`:
+
+- `X-Agy-Request-Kind`: `primary` identifies regular turns even when the user quotes
+  a summary prompt. `compaction` asks for a summary without tools or a new history
+  commit. `title` and `generate` use temporary sessions. Without a single recognized
+  value the bridge falls back to detecting OpenCode's summary template.
+- `X-Agy-Structured-Errors: 1`: terminal failures return an `error` object with a
+  numeric `code` and a sanitized `message` starting with `AGY_BRIDGE: `. A stream
+  ends with the error event and `[DONE]`; non-streaming requests get an HTTP error.
+  The plugin suppresses retries of marked failures on primary and compaction
+  requests. Connection errors still use OpenCode's retry policy.
+
+For recognized API errors, the bridge stops on the first 401 or 403 and allows
+up to three reported attempts for a 429. A successful retry returns the answer.
+OpenCode 2.5.1 handles `generate` retries outside the session hook. For these
+streams only, the bridge reports terminal 429 and 502 errors as `code: 424`
+(failed dependency) and preserves the original number in `error.bridge_code`.
+This prevents OpenCode from submitting the generation again.
+
+Example turn log after a successful retry:
+
+```text
+turn kind=primary ctx=4000/1048576 in=100 cached=50 out=10 failures=1
+```
+
+`ctx` is context occupancy and capacity. OpenCode uses the occupancy estimate for
+compaction. `in`, `cached` and `out` are the `inputTokens`, `cachedReadTokens`
+and `outputTokens` counts from completed ACP prompt results. Missing counts appear
+as zero. `failures` counts API error reports, including those followed by an answer.
 
 ### systemd user service
 

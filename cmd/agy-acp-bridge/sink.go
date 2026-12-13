@@ -13,17 +13,20 @@ import (
 )
 
 type sink struct {
-	stream  bool
-	id      string
-	created int64
-	model   any
-	content strings.Builder // non-streaming reply text
-	chunks  []string        // SSE text not yet written
-	status  int             // non-streaming reply, once ended
-	body    string
-	ended   bool
-	run     *run // run this response is attached to, for client disconnects
-	wake    chan struct{}
+	stream     bool
+	structured bool // terminal failures are one sanitized error object, not content
+	kind       requestKind
+	errCode    int // recognized agy API code; 0 means a generic 502
+	id         string
+	created    int64
+	model      any
+	content    strings.Builder // non-streaming reply text
+	chunks     []string        // SSE text not yet written
+	status     int             // non-streaming reply, once ended
+	body       string
+	ended      bool
+	run        *run // run this response is attached to, for client disconnects
+	wake       chan struct{}
 }
 
 func newSink(stream bool, id string, created int64, model any) *sink {
@@ -104,6 +107,18 @@ func (s *sink) endReason(err string, u any, reason string) {
 	if s.ended {
 		return
 	}
+	if s.structured && err != "" {
+		code, e := s.structuredError()
+		if s.stream {
+			s.push("data: " + stringify(obj{{"error", e}}) + "\n\n")
+			s.push("data: [DONE]\n\n")
+		} else {
+			s.status, s.body = code, stringify(obj{{"error", e}})
+		}
+		s.ended = true
+		s.signal()
+		return
+	}
 	if s.stream {
 		if err != "" {
 			s.send(obj{{"content", "[agy error: " + err + "]"}}, nil)
@@ -152,6 +167,37 @@ func toUsage(u any) obj {
 }
 
 func sendJSON(w http.ResponseWriter, code int, v any) { writeBody(w, code, stringify(v)) }
+
+// structuredMessage maps a recognized agy API code to the client-visible code and fixed
+// message. Anything else is a generic 502; arbitrary error text is never inspected.
+func structuredMessage(code int) (int, string) {
+	switch code {
+	case 400:
+		return code, "AGY_BRIDGE: upstream rejected the request"
+	case 401:
+		return code, "AGY_BRIDGE: upstream authentication failed"
+	case 403:
+		return code, "AGY_BRIDGE: upstream permission denied"
+	case 429:
+		return code, "AGY_BRIDGE: upstream rate limit exceeded"
+	}
+	return 502, "AGY_BRIDGE: upstream request failed"
+}
+
+// structuredError builds the terminal error object. OpenCode 2.5.1 retries a streaming
+// generate turn on 429 or 502, but not on 424 (Failed Dependency); expose 424 with the
+// real code in bridge_code only for those two cases. Everything else keeps its code.
+func (s *sink) structuredError() (int, obj) {
+	bridge, msg := structuredMessage(s.errCode)
+	if s.stream && s.kind == kindGenerate && (bridge == 429 || bridge == 502) {
+		// OpenCode also retries on "rate limit" in the message regardless of code.
+		if bridge == 429 {
+			msg = "AGY_BRIDGE: upstream rejected the request (429)"
+		}
+		return 424, obj{{"code", 424}, {"message", msg}, {"bridge_code", bridge}}
+	}
+	return bridge, obj{{"code", bridge}, {"message", msg}}
+}
 
 func writeBody(w http.ResponseWriter, code int, body string) {
 	h := w.Header()
