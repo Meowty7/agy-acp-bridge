@@ -7,12 +7,13 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 
-async function fixture(t, env = {}) {
+async function fixture(t, env = {}, options = {}) {
   const { createNative } = await import("../plugin/native/index.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-test-"));
   const trace = path.join(dir, "events");
   fs.writeFileSync(trace, "");
   const sdk = createNative({
+    ...options,
     command: process.execPath, args: [path.join(__dirname, "fakes/native-agy.mjs")],
     env: { ...process.env, HOME: dir, XDG_CACHE_HOME: dir, NATIVE_TRACE: trace, ...env },
   });
@@ -80,6 +81,39 @@ test("native tool calls resume the original ACP prompt with text and media", asy
   assert.ok(!events().includes("unsafe"));
   await assert.rejects(stream(model, req), /409/);
   assert.equal(events().filter((e) => e === "prompt").length, 1);
+});
+
+test("a late tool result continues once after the MCP deadline without resending the task", async (t) => {
+  const { model, events } = await fixture(t, {}, { toolHoldMs: 30 });
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  for (let i = 0; i < 100 && !events().includes("cancel"); i++) await delay(10);
+  assert.ok(events().includes("cancel"));
+  const result = { type: "tool-result", toolCallId: "other", toolName: "read",
+    output: { type: "text", value: "SYNTHETIC_LATE_RESULT" } };
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [result] });
+  await assert.rejects(stream(model, req), /409/);
+  result.toolCallId = call.toolCallId;
+  assert.equal(text(await stream(model, req)), "continued");
+  await assert.rejects(stream(model, req), /409/);
+  assert.equal(events().filter((e) => e === "init").length, 1);
+  assert.equal(events().filter((e) => e === "prompt").length, 2);
+  assert.equal(events().filter((e) => e === "late-result").length, 1);
+});
+
+test("an interruption invalidates a late tool result", async (t) => {
+  const { model, events, sdk } = await fixture(t, {}, { toolHoldMs: 30 });
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  for (let i = 0; i < 100 && !events().includes("cancel"); i++) await delay(10);
+  assert.ok(events().includes("cancel"));
+  sdk.interrupt("session-1", Date.now());
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+    type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+    output: { type: "text", value: "SYNTHETIC_LATE_RESULT" },
+  }] });
+  await assert.rejects(stream(model, req), /409/);
+  assert.ok(!events().includes("late-result"));
 });
 
 async function twoReads(model, prompt) {

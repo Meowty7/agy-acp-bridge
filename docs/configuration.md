@@ -96,13 +96,21 @@ already separates request types. It does not need `turnHandling` or `hooksOnly`.
 Each active conversation has its own process. The plugin reuses it for matching history,
 model, instructions and tools for up to ten minutes of inactivity. After expiry, a restart
 or a history change, it loads the history supplied by OpenCode. Title, generation and
-compaction requests run separately without tools. Pending calls expire after three minutes;
-parallel calls are handed to OpenCode one at a time. HTTP bridge settings for session files,
+compaction requests run separately without tools. Parallel calls are handed to OpenCode
+one at a time. HTTP bridge settings for session files,
 tool-result folding and TOON do not apply.
 
 **Tool results and interruptions.** Changes to system reminders or tool descriptions between
 steps do not invalidate a matching result. The plugin still checks the model, conversation
-history, call ID, tool name and arguments. An expired or mismatched call can return
+history, call ID, tool name and arguments.
+
+In this checkout, when a tool takes longer than 150 seconds, the plugin stops the ACP
+prompt before the three-minute MCP deadline. OpenCode keeps running the tool. The plugin
+waits up to another 30 minutes and sends the matching result in a new prompt in the same
+ACP session, without resubmitting the original task. Interrupting the turn discards the
+pending result. In v0.4.0, the pending call expires after three minutes.
+
+An expired or mismatched call can return
 `AGY_BRIDGE: 409`. Check which tools finished before continuing: sending the same task again
 could repeat an edit or command.
 

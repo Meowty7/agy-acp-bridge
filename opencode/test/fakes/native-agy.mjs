@@ -10,7 +10,7 @@ const update = (sessionUpdate, extra) =>
   out({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...extra } } });
 const text = (text) => update("agent_message_chunk", { content: { type: "text", text } });
 const pending = new Map();
-let server, relay, serial = 0;
+let server, relay, pendingPrompt, serial = 0;
 function rpc(write, method, params) {
   return new Promise((resolve) => {
     const id = ++serial;
@@ -53,9 +53,18 @@ async function handle({ method, id, params }) {
     reply(id, {});
   } else if (method === "session/cancel") {
     log("cancel");
+    if (pendingPrompt !== undefined) reply(pendingPrompt, { stopReason: "cancelled" });
   } else if (method === "session/prompt") {
     const input = params.prompt.map((b) => b.text).join("");
     log("prompt");
+    if (input.includes("SYNTHETIC_LATE_RESULT")) {
+      if (input.includes("SLOW_TOOL_TEST")) throw new Error("Replayed original task");
+      log("late-result");
+      text("continued");
+      reply(id, { stopReason: "end_turn" });
+      return;
+    }
+    if (input.includes("SLOW_TOOL_TEST")) pendingPrompt = id;
     if (Buffer.byteLength(input) > 191000 || input.includes("\uFFFD")) log("truncated");
     if (input.includes("SYSTEM_MARK")) log("duplicated-system");
     if (params.prompt.some((b) => b.type === "image")) log("image");
@@ -106,6 +115,7 @@ async function handle({ method, id, params }) {
         text("denied");
       } else {
         const result = await mcp("tools/call", { name: "read", arguments: args });
+        if (input.includes("SLOW_TOOL_TEST") && result?.isError) return;
         // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
         if (!result && input.includes("WARN_TOOL_TEST")) return;
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
