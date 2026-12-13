@@ -103,6 +103,42 @@ test("compaction cannot take over a pending tool; unknown tool results cannot sa
   assert.equal(text(await stream(model, req)), "ok");
 });
 
+test("a matching result survives per-step reminders and tool metadata changes without replay", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+    type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+    output: { type: "text", value: "SYNTHETIC_OK" },
+  }] });
+  req.prompt[0].content += "\nPer-step reminder";
+  req.tools = [{ ...read, description: "Updated description" }];
+  req.headers["X-Agy-Effort"] = "high";
+  await assert.rejects(stream(model, req), /409/);
+  req.headers["X-Agy-Effort"] = "low";
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+  assert.equal(events().filter((e) => e === "tool-result").length, 1);
+  req.prompt.push(assistant("ok"), user("next"));
+  await stream(model, req);
+  assert.equal(events().filter((e) => e === "system").length, 2);
+});
+
+test("a tool removed after execution cannot be called again on the same ACP prompt", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("REVOKE_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+    type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+    output: { type: "text", value: "SYNTHETIC_OK" },
+  }] });
+  req.toolChoice = { type: "none" };
+  const parts = await stream(model, req);
+  assert.equal(text(parts), "ok");
+  assert.ok(!parts.some((p) => p.type === "tool-call"));
+  assert.ok(!events().includes("unsafe"));
+});
+
 for (const [mode, code] of [["DENY", 403], ["LATE", 401], ["MULTILINE", 400], ["RATE", 429], ["FAIL", 502]]) {
   test(`native ${mode}: one sanitized error, no replay`, { timeout: 6000 }, async (t) => {
     const { model, events } = await fixture(t);

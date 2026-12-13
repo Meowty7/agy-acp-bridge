@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Acp, BridgeError } from "./acp.mjs";
 import { continuation, digest, prompts, request, resultIndex, toolResult } from "./prompt.mjs";
 
@@ -98,6 +99,8 @@ class Session {
   constructor(config, input, release) {
     this.release = release;
     this.config = input.config;
+    this.modelId = input.modelId;
+    this.tools = input.tools;
     this.key = input.key;
     this.acp = new Acp(config, {
       onFailure: () => this.close(new BridgeError()),
@@ -153,6 +156,22 @@ class Session {
     this.timeout(180000);
   }
 
+  // ACP permissions and MCP discovery share this array. A running prompt can lose
+  // tools, but can only gain new tools or schemas when we open a fresh session.
+  restrictTools(tools) {
+    const current = new Map(tools.map((tool) => [tool.name, tool.inputSchema]));
+    const allowed = this.tools.filter((tool) =>
+      current.has(tool.name) && isDeepStrictEqual(tool.inputSchema, current.get(tool.name)));
+    if (allowed.length === this.tools.length) return;
+    this.config = undefined;
+    this.tools.splice(0, this.tools.length, ...allowed);
+    this.queue = this.queue.filter((item) => {
+      if (allowed.some((tool) => tool.name === item.call.toolName)) return true;
+      item.resolve({ isError: true, content: [{ type: "text", text: "Tool no longer available" }] });
+      return false;
+    });
+  }
+
   update(update) {
     if (!this.running || this.closed) return;
     if (this.step) this.timeout(1800000);
@@ -174,6 +193,7 @@ class Session {
       this.parked = undefined;
       this.timeout(1800000);
       this.queue.shift().resolve(result);
+      if (input.config !== this.config) this.restrictTools(input.tools);
       this.offer();
       return;
     }
@@ -229,7 +249,9 @@ export function createNative(config = {}) {
     const index = resultIndex(input.messages);
     if (input.key && index >= 0) {
       if (!previous?.queue.length) throw new BridgeError(409, "Expired tool call");
-      if (previous.config !== input.config) throw new BridgeError(409, "Tool configuration changed");
+      // Hooks may update system reminders or tool descriptions on every step.
+      // Match the pending call itself; the full config governs reuse between prompts.
+      if (previous.modelId !== input.modelId) throw new BridgeError(409, "Tool call model changed");
       const result = toolResult(input.messages, index, previous.queue[0].call, previous.history);
       return { session: previous, result };
     }

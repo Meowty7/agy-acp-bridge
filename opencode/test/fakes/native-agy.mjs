@@ -104,6 +104,11 @@ async function handle({ method, id, params }) {
       } else {
         const result = await mcp("tools/call", { name: "read", arguments: args });
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
+        if (input.includes("REVOKE_TOOL_TEST")) {
+          if (await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read" })) log("unsafe");
+          const retry = await mcp("tools/call", { name: "read", arguments: args });
+          if (retry && !retry.isError) log("unsafe");
+        }
         text(result.content[0].text.includes("SYNTHETIC_OK") ? "ok" : "bad");
       }
     } else {
