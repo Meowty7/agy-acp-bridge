@@ -1,0 +1,122 @@
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const log = (tag) => appendFileSync(process.env.NATIVE_TRACE, tag + "\n");
+const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+const reply = (id, result) => out({ id, result });
+const sessionId = `test-${process.pid}`;
+const update = (sessionUpdate, extra) =>
+  out({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...extra } } });
+const text = (text) => update("agent_message_chunk", { content: { type: "text", text } });
+const pending = new Map();
+let server, relay, serial = 0;
+function rpc(write, method, params) {
+  return new Promise((resolve) => {
+    const id = ++serial;
+    pending.set(id, resolve);
+    write({ jsonrpc: "2.0", id, method, params });
+  });
+}
+function receive(msg) {
+  pending.get(msg.id)?.(msg.result);
+  pending.delete(msg.id);
+}
+const mcp = (method, params) => rpc((msg) => relay.stdin.write(JSON.stringify(msg) + "\n"), method, params);
+async function permission(name, rawInput) {
+  const result = await rpc(out, "session/request_permission", {
+    sessionId, toolCall: { name, rawInput },
+    options: [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }],
+  });
+  return result.outcome.optionId === "yes";
+}
+async function handle({ method, id, params }) {
+  if (method === "initialize") {
+    log("init");
+    if (process.env.HANG_INIT) return;
+    reply(id, { protocolVersion: 1 });
+  } else if (method === "session/new") {
+    const system = params._meta?.antigravity?.systemPrompt?.append || "";
+    log(system.includes("SYSTEM_MARK") ? "system" : "new");
+    [server] = params.mcpServers;
+    if (server) {
+      const env = Object.fromEntries(server.env.map(({ name, value }) => [name, value]));
+      relay = spawn(server.command, server.args, { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "ignore"] });
+      createInterface({ input: relay.stdout }).on("line", (line) => receive(JSON.parse(line)));
+      await mcp("initialize", { protocolVersion: "2025-11-25" });
+      const { tools } = await mcp("tools/list", {});
+      log(tools.some((t) => t.name === "read") ? "read" : "tools");
+    }
+    reply(id, { sessionId });
+  } else if (method === "session/set_model") {
+    log(params.modelId === "gemini-4-neon-low" ? "low" : "other");
+    reply(id, {});
+  } else if (method === "session/cancel") {
+    log("cancel");
+  } else if (method === "session/prompt") {
+    const input = params.prompt.map((b) => b.text).join("");
+    log("prompt");
+    if (Buffer.byteLength(input) > 191000 || input.includes("\uFFFD")) log("truncated");
+    if (input.includes("SYSTEM_MARK")) log("duplicated-system");
+    if (params.prompt.some((b) => b.type === "image")) log("image");
+    if (input.includes("HANG_TEST")) {
+      text("pending");
+      return;
+    }
+    if (input.includes("DENY_TEST")) {
+      text("⚠ API er");
+      text("ror (attempt 1): PERMISSION_DENIED (code 403): PRIVATE_DETAIL\n");
+      return;
+    }
+    if (input.includes("LATE_TEST")) {
+      text("partial answer");
+      text("⚠ UNAUTHENTICATED (code ");
+      text("401): PRIVATE_DETAIL");
+      return;
+    }
+    if (input.includes("FAIL_TEST")) {
+      out({ id, error: { code: -32000, message: "PRIVATE_DETAIL" } });
+      return;
+    }
+    if (input.includes("MULTILINE_TEST")) {
+      text("⚠ INVALID_ARGUMENT (code 400): PRIVATE_DETAIL\nPRIVATE_DETAIL\n");
+      reply(id, { stopReason: "end_turn" });
+      return;
+    }
+    if (input.includes("RATE_TEST") || input.includes("RECOVER_TEST")) {
+      for (let i = 1; i <= (input.includes("RATE_TEST") ? 3 : 1); i++) {
+        text(`⚠ API error (attempt ${i}): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\n`);
+      }
+    }
+    update("usage_update", { used: 121, size: 1048576 });
+    if (input.includes("PARK_TEST")) {
+      const value = await mcp("tools/call", { name: "shell", arguments: { command: "sleep 30", description: "Wait for cancellation" } });
+      log(value ? "unexpected-resume" : "cancelled-rpc");
+      text("unexpected");
+    } else if (input.includes("TOOL_TEST")) {
+      if (input.includes("WARN_TOOL_TEST")) text("⚠ careful");
+      const args = { path: "sample.txt" };
+      if (await permission("run_command", {})) log("unsafe");
+      if (await permission("call_mcp_tool", { ServerName: "other", ToolName: "read" })) log("unsafe");
+      if (await permission("call_mcp_tool", { ServerName: server.name, ToolName: "unlisted" })) log("unsafe");
+      if (!await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: args })) {
+        text("denied");
+      } else {
+        const result = await mcp("tools/call", { name: "read", arguments: args });
+        log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
+        text(result.content[0].text.includes("SYNTHETIC_OK") ? "ok" : "bad");
+      }
+    } else {
+      update("agent_thought_chunk", { content: { type: "text", text: "thinking" } });
+      text(input.includes("FIRST_TEST") ? "one" : "two");
+    }
+    reply(id, { stopReason: "end_turn", usage: { inputTokens: 20, cachedReadTokens: 100, outputTokens: 1 } });
+  } else if (id !== undefined) reply(id, {});
+}
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) receive(msg);
+  else handle(msg).catch(() => process.exit(1));
+});
+lines.on("close", () => { relay?.stdin.end(); process.exit(0); });

@@ -30,7 +30,9 @@ packed=$(cd "$pkg" && npm pkg set version="$version" >/dev/null && npm pack --si
 tarball="$out/meowty7-agy-acp-bridge-$version.tgz"
 [ "$out/$packed" = "$tarball" ] || { echo "release-assets: npm pack wrote $packed, expected $(basename "$tarball")" >&2; exit 1; }
 listing=$(tar tzf "$tarball")
-for f in package/package.json package/bin/agy-acp-bridge.js package/plugin/index.mjs package/README.md package/LICENSE; do
+for f in package/package.json package/bin/agy-acp-bridge.js package/plugin/index.mjs package/plugin/native/index.mjs \
+	package/plugin/native/acp.mjs package/plugin/native/prompt.mjs package/plugin/native/mcp.mjs \
+	package/plugin/native/relay.mjs package/README.md package/LICENSE; do
 	printf '%s\n' "$listing" | grep -Fqx "$f" || { echo "release-assets: $f missing from $tarball" >&2; exit 1; }
 done
 [ "$(tar xOzf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')" = "$version" ] ||

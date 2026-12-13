@@ -22,6 +22,9 @@ opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"
 
 For a project-only install, see [project plugin configuration](docs/configuration.md#install-and-run).
 
+The [native provider preview](docs/configuration.md#native-opencode-provider-preview) in this checkout
+connects OpenCode directly to `agy acp` over stdio. Enable it with `native: true`.
+
 ## Install the standalone bridge
 
 Download a [prebuilt binary](https://github.com/Meowty7/agy-acp-bridge/releases) (no Git required), or use Go 1.27+:

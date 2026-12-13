@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { Model, Plugin, Provider } from "@opencode/plugin";
+import { createNative } from "./native/index.mjs";
 
 const require = createRequire(import.meta.url);
 const { ensureBinary } = require("../bin/agy-acp-bridge.js");
@@ -142,20 +143,33 @@ function buildModels(providerID) {
   });
 }
 
+// OpenCode can interrupt a tool after its model stream has already finished.
+async function watchInterruptions(events, sdk, signal) {
+  const types = ["session.execution.interrupted", "session.execution.failed", "session.deleted"];
+  for await (const event of events.subscribe({ types, signal })) {
+    sdk.interrupt(event.data.sessionID, event.created);
+  }
+}
+
 export default Plugin.define({
   id: "agy-acp-bridge",
   async setup(ctx) {
     const opts = ctx.options ?? {};
-    const providerKey = typeof opts.providerID === "string" && opts.providerID ? opts.providerID : "antigravity";
+    const native = opts.native === true;
+    const providerKey = typeof opts.providerID === "string" && opts.providerID ? opts.providerID
+      : native ? "antigravity-native" : "antigravity";
     const providerID = Provider.ID.make(providerKey);
 
-    if (opts.turnHandling === true && ctx.session?.hook) {
+    if ((native || opts.turnHandling === true) && ctx.session?.hook) {
       await ctx.session.hook(
         "model.request",
         (event) => {
           if (!event.headers || !REQUEST_KINDS.has(event.kind)) return;
           event.headers["X-Agy-Request-Kind"] = event.kind;
-          event.headers["X-Agy-Structured-Errors"] = "1";
+          if (native) {
+            if (event.sessionID) event.headers["X-Agy-Session-ID"] = event.sessionID;
+            if (event.model?.variant) event.headers["X-Agy-Effort"] = event.model.variant;
+          } else event.headers["X-Agy-Structured-Errors"] = "1";
         },
         { providerID },
       );
@@ -169,6 +183,36 @@ export default Plugin.define({
         },
         { providerID },
       );
+    }
+    if (native) {
+      const pkg = "@meowty7/agy-acp-bridge";
+      const sdk = createNative({ provider: providerKey });
+      await ctx.aisdk.hook("sdk", (event) => {
+        if (event.package === pkg) event.sdk = sdk;
+      }, { providerID });
+      await ctx.provider.transform((editor) => {
+        if (editor.get(providerID) && opts.override !== true) return;
+        if (editor.get(providerID)) editor.remove(providerID);
+        editor.add({
+          info: {
+            ...Provider.Info.empty(providerID),
+            name: "Antigravity Native",
+            activation: "enabled",
+            package: `aisdk:${pkg}`,
+          },
+          models: buildModels(providerID),
+        });
+      });
+      const watcher = new AbortController();
+      if (ctx.event?.subscribe) {
+        watchInterruptions(ctx.event, sdk, watcher.signal).catch(() => {
+          if (!watcher.signal.aborted) console.warn("agy-acp-bridge: interruption subscription ended");
+        });
+      }
+      return () => {
+        watcher.abort();
+        return sdk.close();
+      };
     }
     // OpenCode can load manual providers after plugin setup.
     if (opts.hooksOnly === true) return;

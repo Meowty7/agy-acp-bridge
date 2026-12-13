@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto";
+import { Acp, BridgeError } from "./acp.mjs";
+import { continuation, digest, prompts, request, resultIndex, toolResult } from "./prompt.mjs";
+
+const aborted = () => new DOMException("Aborted", "AbortError");
+const safeError = (err) => err instanceof BridgeError || err?.name === "AbortError" ? err : new BridgeError();
+
+function usage({ inputTokens, cachedReadTokens = 0, outputTokens } = {}, used) {
+  return {
+    inputTokens: {
+      total: inputTokens === undefined ? used : inputTokens + cachedReadTokens,
+      noCache: inputTokens, cacheRead: cachedReadTokens, cacheWrite: undefined,
+    },
+    outputTokens: { total: outputTokens, text: undefined, reasoning: undefined },
+  };
+}
+
+// agy reports API retries in the text stream. Never publish the diagnostic body.
+class Warnings {
+  buffer = "";
+  count = 0;
+
+  read(chunk, final = false) {
+    this.buffer += chunk;
+    let answer = "";
+    let diagnostic = false;
+    while (this.buffer) {
+      const end = this.buffer.indexOf("\n");
+      const line = end < 0 ? this.buffer : this.buffer.slice(0, end + 1);
+      const warning = /^\s*⚠ (?:API error \(attempt \d+\): )?[A-Z][A-Z_]+ \(code (\d{3})\)/.exec(line);
+      const code = Number(warning?.[1]);
+      if (code === 401 || code === 403 || (code && this.count >= 2)) throw new BridgeError(code);
+      if (!final && end < 0 && /^\s*(⚠|$)/.test(line)) break;
+      this.buffer = this.buffer.slice(line.length);
+      if (warning) {
+        this.code = code;
+        this.count++;
+        diagnostic = true;
+      } else if (!diagnostic) {
+        answer += line;
+        if (line.trim()) this.code = undefined;
+      }
+    }
+    if (final && this.code) throw new BridgeError(this.code);
+    return answer;
+  }
+}
+
+class Step {
+  serial = 0;
+  answer = "";
+
+  constructor(controller, signal, cancel) {
+    this.controller = controller;
+    this.signal = signal;
+    this.abort = () => cancel(aborted());
+    signal?.addEventListener("abort", this.abort, { once: true });
+    controller.enqueue({ type: "stream-start", warnings: [] });
+  }
+
+  fragment(type) {
+    if (this.type === type) return;
+    if (this.type) this.controller.enqueue({ type: `${this.type}-end`, id: String(this.serial) });
+    this.type = type;
+    if (type) this.controller.enqueue({ type: `${type}-start`, id: String(++this.serial) });
+  }
+
+  delta(type, delta) {
+    if (!delta) return;
+    if (type === "text") this.answer += delta;
+    this.fragment(type);
+    this.controller.enqueue({ type: `${type}-delta`, id: String(this.serial), delta });
+  }
+
+  detach() {
+    this.signal?.removeEventListener("abort", this.abort);
+  }
+
+  finish(unified, tokens, call) {
+    if (!call) this.detach();
+    this.fragment();
+    if (call) this.controller.enqueue(call);
+    this.controller.enqueue({ type: "finish", finishReason: { unified, raw: unified }, usage: tokens });
+    this.controller.close();
+  }
+
+  fail(error) {
+    this.detach();
+    this.controller.error(safeError(error));
+  }
+}
+
+// One ACP prompt can span several V3 steps. Park MCP calls until OpenCode supplies
+// their results, and serialize parallel requests so each step owns exactly one call.
+class Session {
+  queue = [];
+
+  constructor(config, input, release) {
+    this.release = release;
+    this.config = input.config;
+    this.key = input.key;
+    this.acp = new Acp(config, {
+      onFailure: () => this.close(new BridgeError()),
+      canCall: () => this.running && !this.priming,
+      onCall: (call) => this.call(call),
+      onUpdate: (update) => {
+        try { this.update(update); } catch (err) { this.close(err); }
+      },
+    });
+  }
+
+  timeout(ms) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.close(new BridgeError(504, "ACP timeout")), ms);
+    this.timer.unref();
+  }
+
+  close(error = aborted()) {
+    if (this.closed) return this.closed;
+    clearTimeout(this.timer);
+    this.closed = this.acp.close();
+    this.release(this.closed);
+    this.parked?.detach();
+    this.step?.fail(error);
+    this.step = undefined;
+    for (const item of this.queue) item.reject(aborted());
+    this.queue.length = 0;
+    return this.closed;
+  }
+
+  call({ name, args, signal }) {
+    if (this.closed || !this.running || this.priming) {
+      return { isError: true, content: [{ type: "text", text: "Tools unavailable" }] };
+    }
+    const call = { type: "tool-call", toolName: name, toolCallId: randomUUID(), input: JSON.stringify(args) };
+    return new Promise((resolve, reject) => {
+      const cancel = () => this.close(aborted());
+      signal.addEventListener("abort", cancel, { once: true });
+      this.queue.push({ call, reject, resolve: (result) => {
+        signal.removeEventListener("abort", cancel);
+        resolve(result);
+      } });
+      this.offer();
+    });
+  }
+
+  offer() {
+    if (!this.step || !this.queue.length) return;
+    this.step.delta("text", this.warnings.read("", true));
+    this.step.finish("tool-calls", usage(undefined, this.used), this.queue[0].call);
+    this.parked = this.step;
+    this.step = undefined;
+    this.timeout(180000);
+  }
+
+  update(update) {
+    if (!this.running || this.closed) return;
+    if (this.step) this.timeout(1800000);
+    const text = update.content?.text;
+    if (update.sessionUpdate === "usage_update") this.used = update.used;
+    if (update.sessionUpdate === "agent_message_chunk" && text) {
+      const delta = this.warnings.read(text);
+      if (!this.priming) this.step?.delta("text", delta);
+    }
+    if (update.sessionUpdate === "agent_thought_chunk" && text && !this.priming) this.step?.delta("reasoning", text);
+  }
+
+  async start(step, input, messages, result) {
+    this.started = Date.now();
+    this.step = step;
+    this.history = { length: input.messages.length, history: digest(input.messages) };
+    if (result) {
+      this.parked.detach();
+      this.parked = undefined;
+      this.timeout(1800000);
+      this.queue.shift().resolve(result);
+      this.offer();
+      return;
+    }
+    if (!this.acp.id) {
+      this.timeout(60000);
+      await this.acp.open(input.modelId, input.system, input.tools);
+    }
+    const turns = prompts(messages);
+    this.running = true;
+    for (const prompt of turns) {
+      this.priming = prompt !== turns.at(-1);
+      this.warnings = new Warnings();
+      this.timeout(1800000);
+      const result = await this.acp.rpc("session/prompt", { sessionId: this.acp.id, prompt });
+      if (this.closed) return;
+      const tail = this.warnings.read("", true);
+      if (!["end_turn", "max_tokens"].includes(result.stopReason) || this.queue.length) throw new BridgeError();
+      if (this.priming) continue;
+      this.running = false;
+      this.step.delta("text", tail);
+      this.history.answer = digest(this.step.answer.trim());
+      this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", usage(result.usage, this.used));
+      this.step = undefined;
+      if (this.key) this.timeout(600000);
+      else this.close();
+    }
+  }
+}
+
+async function generate(model, options) {
+  const { stream } = await model.doStream(options);
+  const content = [];
+  for await (const part of stream) {
+    if (part.type === "text-start" || part.type === "reasoning-start") {
+      content.push({ type: part.type.split("-")[0], text: "" });
+    }
+    if (part.type === "text-delta" || part.type === "reasoning-delta") content.at(-1).text += part.delta;
+    if (part.type === "tool-call") content.push(part);
+    if (part.type === "finish") return { content, finishReason: part.finishReason, usage: part.usage, warnings: [] };
+  }
+  throw new BridgeError();
+}
+
+export function createNative(config = {}) {
+  const sessions = new Map();
+  const closing = new Set();
+  let disposed = false;
+
+  function acquire(input) {
+    const key = input.key || Symbol();
+    const previous = sessions.get(key);
+    if (previous?.step) throw new BridgeError(409, "Session already active");
+    const index = resultIndex(input.messages);
+    if (input.key && index >= 0) {
+      if (!previous?.queue.length) throw new BridgeError(409, "Expired tool call");
+      if (previous.config !== input.config) throw new BridgeError(409, "Tool configuration changed");
+      const result = toolResult(input.messages, index, previous.queue[0].call, previous.history);
+      return { session: previous, result };
+    }
+    if (previous && previous.config === input.config && !previous.queue.length) {
+      const messages = continuation(previous.history, input.messages);
+      if (messages) return { session: previous, messages };
+    }
+    previous?.close();
+    const session = new Session(config, input, (done) => {
+      sessions.delete(key);
+      closing.add(done);
+      done.then(() => closing.delete(done), () => closing.delete(done));
+    });
+    sessions.set(key, session);
+    return { session, messages: input.messages };
+  }
+
+  return {
+    interrupt(key, created) {
+      const session = sessions.get(key);
+      if (session?.parked && created >= session.started) session.close();
+    },
+    languageModel(modelId) {
+      return {
+        specificationVersion: "v3", provider: config.provider ?? "antigravity-native", modelId, supportedUrls: {},
+        doGenerate(options) { return generate(this, options); },
+        async doStream(options) {
+          if (disposed || options.abortSignal?.aborted) throw aborted();
+          const input = request(modelId, options);
+          const { session, messages, result } = acquire(input);
+          let step;
+          return { stream: new ReadableStream({
+            start(controller) {
+              step = new Step(controller, options.abortSignal, (error) => session.close(error));
+              session.start(step, input, messages, result).catch((error) => session.close(error));
+            },
+            cancel() {
+              if (session.step === step || session.parked === step) return session.close();
+            },
+          }) };
+        },
+      };
+    },
+    async close() {
+      disposed = true;
+      for (const session of sessions.values()) session.close();
+      await Promise.all(closing);
+    },
+  };
+}

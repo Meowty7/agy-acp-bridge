@@ -1,0 +1,191 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test } = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
+
+async function fixture(t, env = {}) {
+  const { createNative } = await import("../plugin/native/index.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-test-"));
+  const trace = path.join(dir, "events");
+  fs.writeFileSync(trace, "");
+  const sdk = createNative({
+    command: process.execPath, args: [path.join(__dirname, "fakes/native-agy.mjs")],
+    env: { ...process.env, HOME: dir, XDG_CACHE_HOME: dir, NATIVE_TRACE: trace, ...env },
+  });
+  t.after(async () => {
+    await sdk.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const model = sdk.languageModel("gemini-4-neon-medium");
+  const events = () => fs.readFileSync(trace, "utf8").trim().split("\n");
+  return { model, events, sdk };
+}
+const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
+const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
+const read = { type: "function", name: "read", description: "Read fixture", inputSchema: { type: "object" } };
+function request(prompt, kind = "primary") {
+  return { prompt: [{ role: "system", content: "SYSTEM_MARK" }, ...prompt],
+    headers: { "x-opencode-session-id": "session-1", "X-Agy-Request-Kind": kind, "X-Agy-Effort": "low" } };
+}
+async function stream(model, input) {
+  const parts = [];
+  for await (const part of (await model.doStream(input)).stream) {
+    if (part.type === "error") throw part.error;
+    parts.push(part);
+  }
+  return parts;
+}
+const text = (parts) => parts.filter((p) => p.type === "text-delta").map((p) => p.delta).join("");
+
+test("native ACP sends instructions once, resumes by matching history, isolates auxiliary turns", async (t) => {
+  const { model, events } = await fixture(t);
+  assert.equal(model.specificationVersion, "v3");
+  const first = await stream(model, request([user("FIRST_TEST")]));
+  assert.equal(text(first), "one");
+  assert.ok(first.some((p) => p.type === "reasoning-delta"));
+  assert.equal(first.at(-1).usage.inputTokens.cacheRead, 100);
+  assert.equal(first.at(-1).usage.inputTokens.total, 120);
+  const title = await model.doGenerate(request([user("title")], "title"));
+  assert.equal(title.content.find((p) => p.type === "text").text, "two");
+  const second = await stream(model, request([user("FIRST_TEST"), assistant("one"), user("next")]));
+  assert.equal(text(second), "two");
+  assert.equal(events().filter((e) => e === "system").length, 2);
+  assert.ok(!events().includes("duplicated-system"));
+  assert.ok(!events().includes("other"));
+  await stream(model, request([user("different branch")]));
+  assert.equal(events().filter((e) => e === "system").length, 3);
+});
+
+test("native tool calls resume the original ACP prompt with text and media", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  const first = await stream(model, req);
+  const call = first.find((p) => p.type === "tool-call");
+  assert.equal(call.toolName, "read");
+  assert.deepEqual(JSON.parse(call.input), { path: "sample.txt" });
+  assert.equal(first.at(-1).finishReason.unified, "tool-calls");
+  const result = { type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+    output: { type: "text", value: "SYNTHETIC_OK" } };
+  req.prompt.push({ role: "assistant", content: [{ ...call, input: JSON.parse(call.input) }] },
+    { role: "tool", content: [result] }, { role: "user", content: [
+      { type: "text", text: "Attached media from tool result:" }, { type: "file", mediaType: "image/png", data: "AQ==" },
+    ] });
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+  assert.ok(events().includes("tool-image"));
+  assert.ok(!events().includes("unsafe"));
+  await assert.rejects(stream(model, req), /409/);
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+});
+
+test("compaction cannot take over a pending tool; unknown tool results cannot satisfy it", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  await stream(model, { ...request([user("summary")], "compaction"), tools: [read] });
+  assert.equal(events().filter((e) => e === "read").length, 1);
+  assert.ok(!events().includes("cancel"));
+  const result = { type: "tool-result", toolCallId: "other", toolName: "read", output: { type: "text", value: "SYNTHETIC_OK" } };
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [result] });
+  await assert.rejects(stream(model, req), /AGY_BRIDGE/);
+  assert.ok(!events().includes("tool-result"));
+  result.toolCallId = call.toolCallId;
+  req.prompt[1] = user("another branch");
+  await assert.rejects(stream(model, req), /409/);
+  req.prompt[1] = user("TOOL_TEST");
+  req.prompt[2].content[0] = { ...call, input: { path: "different" } };
+  await assert.rejects(stream(model, req), /409/);
+  req.prompt[2].content[0] = call;
+  assert.equal(text(await stream(model, req)), "ok");
+});
+
+for (const [mode, code] of [["DENY", 403], ["LATE", 401], ["MULTILINE", 400], ["RATE", 429], ["FAIL", 502]]) {
+  test(`native ${mode}: one sanitized error, no replay`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    await assert.rejects(stream(model, request([user(mode + "_TEST")])), (err) =>
+      err.message.startsWith("AGY_BRIDGE: ") && err.message.includes(String(code)) && !err.message.includes("PRIVATE_DETAIL"));
+    assert.equal(events().filter((e) => e === "prompt").length, 1);
+  });
+}
+test("native recovery hides intermediate warnings and preserves images", async (t) => {
+  const { model, events } = await fixture(t);
+  const msg = user("RECOVER_TEST");
+  msg.content.push({ type: "file", mediaType: "image/png", data: new Uint8Array([1]) });
+  assert.equal(text(await stream(model, request([msg]))), "two");
+  assert.ok(events().includes("image"));
+});
+
+test("native context priming preserves UTF-8, drops intermediate output and sends the tail", async (t) => {
+  const { model, events } = await fixture(t);
+  const parts = await stream(model, request([user("a" + "🚲".repeat(50000) + " FIRST_TEST")]));
+  assert.equal(text(parts), "one");
+  assert.equal(events().filter((e) => e === "prompt").length, 2);
+  assert.ok(!events().includes("truncated"));
+});
+
+test("a tool boundary flushes user-visible warnings, and abort while parked cancels once", async (t) => {
+  const { model, events, sdk } = await fixture(t);
+  const ctl = new AbortController();
+  const parts = await stream(model, { ...request([user("WARN_TOOL_TEST")]), tools: [read], abortSignal: ctl.signal });
+  assert.equal(text(parts), "⚠ careful");
+  ctl.abort();
+  for (let i = 0; i < 50 && !events().includes("cancel"); i++) await delay(10);
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+  await sdk.close();
+  assert.ok(!events().includes("tool-result"));
+});
+
+test("OpenCode interruption cancels only the matching parked step without an abort signal", async (t) => {
+  const { model, events, sdk } = await fixture(t);
+  const shell = { ...read, name: "shell" };
+  const req = { ...request([user("PARK_TEST")]), tools: [shell] };
+  req.headers["X-Agy-Session-ID"] = "selected";
+  const parts = await stream(model, req);
+  assert.equal(parts.at(-1).finishReason.unified, "tool-calls");
+  sdk.interrupt("selected", 1);
+  sdk.interrupt("other", Date.now());
+  await delay(30);
+  assert.ok(!events().includes("cancel"));
+  sdk.interrupt("selected", Date.now());
+  for (let i = 0; i < 50 && !events().includes("cancel"); i++) await delay(10);
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+  assert.ok(!events().includes("unexpected-resume"));
+});
+
+test("aborting initialization tears down the child before session/new", { timeout: 4000 }, async (t) => {
+  const { model, events, sdk } = await fixture(t, { HANG_INIT: "1" });
+  const ctl = new AbortController();
+  const pending = stream(model, { ...request([user("next")]), abortSignal: ctl.signal });
+  while (!events().includes("init")) await delay(10);
+  ctl.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  await sdk.close();
+  assert.deepEqual(events(), ["init"]);
+});
+test("native abort before opening and midstream reader cancellation without AbortSignal", async (t) => {
+  const { model, events, sdk } = await fixture(t);
+  const req = request([user("HANG_TEST")]);
+  await assert.rejects(stream(model, { ...req, abortSignal: AbortSignal.abort() }), { name: "AbortError" });
+  assert.ok(!events().includes("init"));
+  const reader = (await model.doStream(req)).stream.getReader();
+  while ((await reader.read()).value.type !== "text-delta") {}
+  await reader.cancel();
+  await sdk.close();
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+});
+test("aborting an active stream does not cancel the following turn", async (t) => {
+  const { model, events } = await fixture(t);
+  const ctl = new AbortController();
+  const req = { ...request([user("HANG_TEST")]), abortSignal: ctl.signal };
+  const reader = (await model.doStream(req)).stream.getReader();
+  while ((await reader.read()).value.type !== "text-delta") {}
+  ctl.abort();
+  await assert.rejects(reader.read(), { name: "AbortError" });
+  assert.equal(text(await stream(model, request([user("next")]))), "two");
+  await delay(20);
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+});

@@ -60,6 +60,44 @@ With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of
 
 ## Install and run
 
+### Native OpenCode provider (preview)
+
+With the current checkout, OpenCode V2 (tested on 2.5.1), Node 18+ and the authenticated
+`agy` CLI on `PATH`, add this entry to `plugins` in `opencode.json`. Use the absolute path
+to the checkout's `opencode` directory. The v0.3.8 release predates this option.
+
+```json
+{
+  "plugins": [
+    { "package": "/absolute/path/to/agy-acp-bridge/opencode", "options": { "native": true } }
+  ]
+}
+```
+
+Select **Antigravity Native** or run:
+
+```sh
+opencode run -m 'antigravity-native/gemini-4-hydrogen#low' 'Reply with OK'
+```
+
+`native: true` registers a `LanguageModelV3` provider. It starts `agy acp` on demand over
+stdio. It needs no bridge port, local bearer token or Go binary. OpenCode's system instructions
+go through ACP system metadata. A private per-session MCP relay returns tool calls to
+OpenCode for permission checks and execution. Only advertised OpenCode tools are available.
+Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`.
+
+Each active conversation has its own process. The plugin reuses it for matching history,
+model, instructions and tools for up to ten minutes of inactivity. After expiry, a restart
+or a history change, it loads the history supplied by OpenCode. Title, generation and
+compaction requests run separately without tools. Pending calls expire after three minutes;
+parallel calls are handed to OpenCode one at a time. HTTP bridge settings for session files,
+tool-result folding and TOON do not apply.
+
+For rollback, select your existing manual HTTP provider, or restore your previous plugin
+entry and reload OpenCode. The plugin defaults to HTTP when `native` is omitted. With a
+manual HTTP provider, keep its configuration and use a distinct native `providerID`
+(default `antigravity-native`).
+
 ### Project-only plugin
 
 The README's plugin command installs user-wide. For project-only use, put the same reference in

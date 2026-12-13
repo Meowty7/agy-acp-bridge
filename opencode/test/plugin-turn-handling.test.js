@@ -79,6 +79,30 @@ function fakeBridgeFetch(token) {
   };
 }
 
+test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", async () => {
+  const fake = fakeCtx({ options: { native: true } });
+  const sdkHooks = [];
+  fake.ctx.aisdk = { hook: (name, handler, opts) => sdkHooks.push({ name, handler, opts }) };
+  const { cleanup, fetchCalls } = await runSetup(fake);
+  assert.equal(fetchCalls.length, 0);
+  const added = fake.adds[0];
+  assert.equal(added.info.id, "antigravity-native");
+  assert.match(added.info.package, /^aisdk:/);
+  assert.ok(added.models.some((m) => m.id === "gemini-4-neon"));
+  const hook = sdkHooks.find((h) => h.name === "sdk");
+  assert.equal(hook.opts.providerID, added.info.id);
+  const event = { package: added.info.package.slice(6) };
+  await hook.handler(event);
+  assert.equal(event.sdk.languageModel("gemini-4-neon-low").specificationVersion, "v3");
+  const req = { kind: "compaction", sessionID: "example", model: { variant: "high" },
+    headers: { "x-opencode-session-id": "example" } };
+  await fake.hooks.find((h) => h.name === "model.request" && h.opts.providerID === added.info.id).handler(req);
+  assert.equal(req.headers["X-Agy-Request-Kind"], "compaction");
+  assert.equal(req.headers["X-Agy-Effort"], "high");
+  assert.equal(new Headers(req.headers).get("x-opencode-session-id"), "example");
+  await cleanup();
+});
+
 // Runs setup with fetch and the bridge launcher stubbed out: a manual provider
 // must return before any of that, and the managed case answers the bridge
 // probe from this process instead of a real bridge.
