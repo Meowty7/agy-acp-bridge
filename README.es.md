@@ -7,23 +7,53 @@
 
 [English](README.md) | **Español**
 
-`agy-acp-bridge` expone tu `agy` autenticado como API compatible con OpenAI. En ACP con streaming, OpenCode ejecuta las herramientas bajo sus propios permisos. Un proceso `agy acp` atiende varias conversaciones; el puente reanuda su sesión ACP cuando es posible.
+`agy-acp-bridge` conecta OpenCode con la CLI oficial de Antigravity. Inicia sesión con `agy`
+y comprueba que esté en el `PATH`. OpenCode ejecuta las herramientas con sus propios permisos.
 
-Elige el plugin de OpenCode o un endpoint independiente compatible con OpenAI en `127.0.0.1` (Linux, Windows y macOS; `amd64`/`arm64`).
-Ambas opciones requieren la CLI oficial `agy`, autenticada y en el `PATH`.
+El plugin usa un puente HTTP local por defecto. Desde la versión v0.4.0 también puedes
+conectarte directamente a `agy acp` con el proveedor nativo. Para otros clientes compatibles
+con OpenAI, usa el [puente HTTP independiente](#instalar-el-puente-independiente)
+(Linux, Windows y macOS; `amd64`/`arm64`).
 
 ## Inicio rápido con OpenCode
 
 El plugin requiere además OpenCode V2, Git en el `PATH` y acceso a GitHub para la URL `github:`.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
 ```
 
-Para instalarlo solo en un proyecto, consulta la [configuración del plugin por proyecto](docs/configuration.md#install-and-run).
+Este comando registra **Antigravity** por HTTP. Si ya usas `^0.3.8`, cambia la versión
+a `^0.4.0` en la entrada actual del plugin y recarga OpenCode. Consulta la
+[instalación por proyecto](docs/configuration.md#project-only-plugin) y la
+[gestión opcional de turnos por HTTP](docs/configuration.md#opencode-turn-handling-opt-in).
 
-La [vista previa del proveedor nativo](docs/configuration.md#native-opencode-provider-preview) de este
-repositorio conecta OpenCode directamente con `agy acp` por entrada y salida estándar. Se activa con `native: true`.
+### Proveedor nativo (vista previa)
+
+Para usar ACP directamente por entrada y salida estándar, añade esta entrada en `plugins`
+de `opencode.json` **en lugar de** la cadena del ejemplo anterior. El enlace con las
+herramientas requiere Node.js 18 o posterior en el `PATH`.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
+      "options": { "native": true }
+    }
+  ]
+}
+```
+
+Recarga OpenCode y selecciona **Antigravity Native** o prueba:
+
+```sh
+opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Responde solo OK"
+```
+
+El modo nativo funciona sin binario de Go, puerto HTTP ni token del puente. El indicador de
+contexto muestra la última ocupación que comunica ACP, incluso si el turno usa varias herramientas.
+Consulta [cómo se reutilizan las sesiones, los límites y cómo volver a HTTP](docs/configuration.md#native-opencode-provider-preview).
 
 ## Instalar el puente independiente
 
@@ -50,11 +80,12 @@ por defecto. Para Windows, OpenCode manual, tokens y systemd, consulta la
 
 ## Cómo funciona
 
-OpenCode envía la conversación completa en cada petición. El puente mantiene un proceso
+El puente HTTP mantiene un proceso
 `agy acp`, da a cada conversación su propia sesión de agy y solo le envía los mensajes que todavía
 no ha visto. Las herramientas se ejecutan en OpenCode con sus propios permisos: agy las llama a
 través de un relay MCP del puente. Desde v0.3.2 el puente usa ACP lean por defecto, así que agy
-solo ofrece al modelo las herramientas de OpenCode, no las suyas. Los detalles están en
+solo ofrece al modelo las herramientas de OpenCode, no las suyas. El modo nativo inicia un
+proceso `agy acp` por conversación activa. Los detalles están en
 [cómo funciona](docs/how-it-works.md).
 
 ## Ajustes recomendados de OpenCode
@@ -75,7 +106,7 @@ leer todo el contexto. Para compactar antes y que cada compactación sea corta, 
 
 - `buffer: 750000` compacta los modelos con ventana de 1M hacia los 250K tokens. Los modelos con
   una ventana de 750K o menos lo ignoran y mantienen el valor por defecto de OpenCode.
-- `background: false` escribe el resumen cuando toca compactar. Con este puente, un resumen escrito
+- `background: false` escribe el resumen cuando toca compactar. Con el puente HTTP, un resumen escrito
   en segundo plano espera igualmente al turno en curso en la misma sesión de agy, y todo lo que pasa
   después de empezarlo se conserva junto a él, así que en nuestras mediciones cada compactación
   recargaba 60–190K tokens en una sesión nueva de agy. Sin resúmenes en segundo plano, OpenCode
@@ -87,6 +118,7 @@ Los dos ajustes se aplican a todos los modelos de OpenCode. Consulta la
 ## Ajustes opcionales
 
 Defínelos en el entorno con el que arranca OpenCode (plugin) o en el del puente (independiente).
+De estos ajustes, solo el de telemetría se aplica también al modo nativo.
 
 | Variable | Efecto |
 | --- | --- |
@@ -115,7 +147,7 @@ Los totales incluyen lecturas de caché y no miden la cuota. Consulta la [metodo
 
 ## Desarrollo
 
-Ejecuta `go vet ./... && go test -race ./...` y `node --test opencode/test/launcher.test.js`.
+Ejecuta `go vet ./... && go test -race ./...` y `npm --prefix opencode test`.
 
 ## Alcance y términos
 

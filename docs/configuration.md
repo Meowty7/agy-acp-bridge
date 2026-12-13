@@ -1,6 +1,8 @@
 # Configuration
 
-Configure the server through environment variables and the OpenCode plugin through its `options`.
+For OpenCode, choose the [default HTTP plugin](#project-only-plugin) or the
+[native ACP provider](#native-opencode-provider-preview). The environment tables below
+describe the HTTP server and its launcher. The native provider has its own plugin options.
 The `AGY_PROXY_` prefix comes from the project's earlier name and keeps existing setups working.
 
 ## Server
@@ -62,29 +64,34 @@ With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of
 
 ### Native OpenCode provider (preview)
 
-With the current checkout, OpenCode V2 (tested on 2.5.1), Node 18+ and the authenticated
-`agy` CLI on `PATH`, add this entry to `plugins` in `opencode.json`. Use the absolute path
-to the checkout's `opencode` directory. The v0.3.8 release predates this option.
+Available since v0.4.0. Use OpenCode V2 (tested on 2.5.1) with Git, Node.js 18+ and the
+authenticated `agy` CLI on `PATH`. Merge this entry into `plugins` in your project or
+user `opencode.json`. Replace any previous entry for this plugin rather than adding it twice.
 
 ```json
 {
   "plugins": [
-    { "package": "/absolute/path/to/agy-acp-bridge/opencode", "options": { "native": true } }
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
+      "options": { "native": true }
+    }
   ]
 }
 ```
 
-Select **Antigravity Native** or run:
+For a local checkout, replace the `package` value with the absolute path to its `opencode`
+directory. Reload OpenCode, then select **Antigravity Native** or run:
 
 ```sh
-opencode run -m 'antigravity-native/gemini-4-hydrogen#low' 'Reply with OK'
+opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Reply with OK"
 ```
 
 `native: true` registers a `LanguageModelV3` provider. It starts `agy acp` on demand over
 stdio. It needs no bridge port, local bearer token or Go binary. OpenCode's system instructions
 go through ACP system metadata. A private per-session MCP relay returns tool calls to
 OpenCode for permission checks and execution. Only advertised OpenCode tools are available.
-Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`.
+Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`. Native mode
+already separates request types. It does not need `turnHandling` or `hooksOnly`.
 
 Each active conversation has its own process. The plugin reuses it for matching history,
 model, instructions and tools for up to ten minutes of inactivity. After expiry, a restart
@@ -92,6 +99,20 @@ or a history change, it loads the history supplied by OpenCode. Title, generatio
 compaction requests run separately without tools. Pending calls expire after three minutes;
 parallel calls are handed to OpenCode one at a time. HTTP bridge settings for session files,
 tool-result folding and TOON do not apply.
+
+**Tool results and interruptions.** Changes to system reminders or tool descriptions between
+steps do not invalidate a matching result. The plugin still checks the model, conversation
+history, call ID, tool name and arguments. An expired or mismatched call can return
+`AGY_BRIDGE: 409`. Check which tools finished before continuing: sending the same task again
+could repeat an edit or command.
+
+**Context meter.** OpenCode uses the last measured step to decide when to compact. The
+plugin reports `usage_update.used` for that step, including steps that end in a tool call.
+For example, a turn with two reads used 12,329 tokens of context while ACP reported
+36,765 tokens across all three model calls. Repeated cache reads count toward the latter.
+The provider keeps those turn totals in `usage.raw`; OpenCode 2.5.1 does not display them
+as a separate counter. Without a fresh measurement, the plugin uses final usage only for
+a single-step turn. Upgrading does not rewrite measurements saved in older sessions.
 
 For rollback, select your existing manual HTTP provider, or restore your previous plugin
 entry and reload OpenCode. The plugin defaults to HTTP when `native` is omitted. With a
@@ -105,7 +126,7 @@ that project's `opencode.json`:
 
 ```json
 {
-  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"]
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"]
 }
 ```
 
@@ -156,14 +177,14 @@ IDs fall back to the bridge's default model. npm/pnpm/Bun tarball commands are i
 
 ### OpenCode turn handling (opt-in)
 
-With a matching plugin and ACP bridge built from this checkout, set `turnHandling` on
-the plugin entry in `opencode.json`. For example, with an existing manual provider:
+For HTTP with the ACP backend, use v0.4.0 or later for both the plugin and the bridge.
+Set `turnHandling` on the plugin entry in `opencode.json`. For an existing manual provider:
 
 ```json
 {
   "plugins": [
     {
-      "package": "/absolute/path/to/agy-acp-bridge/opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
       "options": { "providerID": "antigravity", "turnHandling": true, "hooksOnly": true }
     }
   ]
@@ -231,7 +252,7 @@ from a fixed pool and can collide even when the bridges use different ports.
 
 ## Testing lean with the plugin
 
-The plugin downloads the matching bridge binary and, since v0.3.2, starts it in lean ACP by default.
+In HTTP mode the plugin downloads the matching bridge binary and, since v0.3.2, starts it in lean ACP by default.
 If OpenCode reuses an already-running bridge, upgrade that bridge separately to use lean.
 To compare lean with standard using the released binary, restart the bridge with
 `AGY_PROXY_ACP_LEAN=0` for standard or `AGY_PROXY_ACP_LEAN=1` for lean.
@@ -244,7 +265,7 @@ Use a free plugin port to start this binary instead of reusing a bridge. For exa
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
       "options": {
         "port": 8791,
         "providerID": "antigravity-lean-test"

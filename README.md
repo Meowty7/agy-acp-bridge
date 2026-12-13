@@ -7,23 +7,51 @@
 
 **English** | [Español](README.es.md)
 
-`agy-acp-bridge` exposes your authenticated `agy` as an OpenAI-compatible API. With streaming ACP, OpenCode runs tools under its own permissions. One `agy acp` process serves multiple conversations; the bridge resumes its ACP session when possible.
+`agy-acp-bridge` connects OpenCode to the official Antigravity CLI. Sign in with `agy` and
+make sure it is on `PATH`. OpenCode runs tools under its own permissions.
 
-Choose the OpenCode plugin or a standalone OpenAI-compatible endpoint on `127.0.0.1` (Linux, Windows, macOS; `amd64`/`arm64`).
-Both paths require the official `agy` CLI authenticated and on `PATH`.
+The plugin uses a local HTTP bridge by default. Since v0.4.0 you can also connect directly
+to `agy acp` with the native provider. For other OpenAI-compatible clients, use the
+[standalone HTTP bridge](#install-the-standalone-bridge) (Linux, Windows, macOS; `amd64`/`arm64`).
 
 ## Quick start with OpenCode
 
 The plugin additionally requires OpenCode V2, Git on `PATH` and GitHub access for the `github:` URL.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.3.8::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
 ```
 
-For a project-only install, see [project plugin configuration](docs/configuration.md#install-and-run).
+This registers **Antigravity** over HTTP. If you already use `^0.3.8`, change the version
+in your existing plugin entry to `^0.4.0` and reload OpenCode. See
+[project-only installation](docs/configuration.md#project-only-plugin) and
+[optional HTTP turn handling](docs/configuration.md#opencode-turn-handling-opt-in).
 
-The [native provider preview](docs/configuration.md#native-opencode-provider-preview) in this checkout
-connects OpenCode directly to `agy acp` over stdio. Enable it with `native: true`.
+### Native provider (preview)
+
+For direct ACP over stdio, put this entry in `plugins` in `opencode.json` **instead of**
+the plugin string above. You need Node.js 18+ on `PATH` for the tool relay.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
+      "options": { "native": true }
+    }
+  ]
+}
+```
+
+Reload OpenCode and select **Antigravity Native**, or try:
+
+```sh
+opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Reply with OK"
+```
+
+Native mode needs no Go binary, HTTP port or bridge token. The context meter uses the latest
+ACP window size in use, even when a turn makes several tool calls. See
+[session reuse, limits and switching back to HTTP](docs/configuration.md#native-opencode-provider-preview).
 
 ## Install the standalone bridge
 
@@ -50,11 +78,12 @@ For Windows, manual OpenCode configuration, tokens and systemd, see
 
 ## How it works
 
-OpenCode sends the whole conversation with every request. The bridge keeps one `agy acp` process,
+The HTTP bridge keeps one `agy acp` process,
 gives each conversation its own agy session and sends agy only the messages it has not seen. Tools
 run in OpenCode under its own permissions: agy calls them through an MCP relay in the bridge. Since
 v0.3.2 the bridge uses lean ACP by default, so agy offers the model only OpenCode's tools, not its
-built-in ones. Details are in [How it works](docs/how-it-works.md).
+built-in ones. Native mode starts a separate `agy acp` process per active conversation.
+Details are in [How it works](docs/how-it-works.md).
 
 ## Recommended OpenCode settings
 
@@ -73,7 +102,7 @@ To compact earlier and keep compactions short, add this to `opencode.json`:
 
 - `buffer: 750000` compacts 1M-window models at about 250K tokens. Models whose window is 750K or
   smaller ignore it and keep OpenCode's default.
-- `background: false` writes the summary when compaction is due. With this bridge, a summary
+- `background: false` writes the summary when compaction is due. With the HTTP bridge, a summary
   written in the background still waits for the running turn in the same agy session, and
   everything that happened after it started is kept beside it, so each compaction reloaded
   60–190K tokens into a new agy session in our measurements. Without background summaries,
@@ -85,7 +114,7 @@ Both settings apply to every model in OpenCode. See OpenCode's
 ## Optional settings
 
 Set these in the environment OpenCode starts with (plugin) or in the bridge's environment
-(standalone).
+(standalone). Only the telemetry setting below also applies to native mode.
 
 | Variable | Effect |
 | --- | --- |
@@ -114,7 +143,7 @@ Totals include cache reads and are not quota measurements. See [benchmark method
 
 ## Development
 
-Run `go vet ./... && go test -race ./...` and `node --test opencode/test/launcher.test.js`.
+Run `go vet ./... && go test -race ./...` and `npm --prefix opencode test`.
 
 ## Scope and terms
 

@@ -1,5 +1,20 @@
 # How it works
 
+## Native OpenCode provider
+
+With [`native: true`](configuration.md#native-opencode-provider-preview), the plugin implements
+`LanguageModelV3` and talks to the official `agy acp` process over stdio. Each active
+conversation owns a process. OpenCode's system instructions go in
+`_meta.antigravity.systemPrompt.append` when the ACP session opens.
+
+One ACP prompt can span several OpenCode steps. A private Node.js MCP relay waits while
+OpenCode checks permissions and runs a tool. The next step supplies the matching result
+to that same prompt. Context usage comes from the latest ACP occupancy update for each
+step. The final prompt totals can include the same cached prefix many times.
+
+The rest of this guide describes the **HTTP bridge**, which shares a process across
+conversations and can persist session references across restarts.
+
 ## Sessions
 
 In the default ACP mode, the bridge starts one `agy acp` process on first use and restarts it
@@ -14,8 +29,8 @@ with `session/set_model`; if that fails, the bridge starts a new session. Sessio
 with `session/resume`, then `session/load`. ACP session IDs and message hashes are cached
 across bridge restarts; the cache contains no message content and can be disabled with
 `AGY_PROXY_SESSION_FILE=off`. OpenCode summary requests are answered in the same session
-without being saved to the conversation, so OpenCode's background compaction does not trigger
-a full history reload.
+without being saved to the conversation. Applying the resulting summary changes the history
+and can require a new ACP session.
 
 Sessions register one MCP server only when the client provides tools. In standard ACP, agy loads
 the schemas eagerly and sees the tools directly; OpenCode receives `tool_calls`. In lean ACP, agy
