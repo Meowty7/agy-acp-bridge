@@ -106,10 +106,16 @@ async function handle({ method, id, params }) {
         text("denied");
       } else {
         const result = await mcp("tools/call", { name: "read", arguments: args });
+        // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
+        if (!result && input.includes("WARN_TOOL_TEST")) return;
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
         if (metered) {
           if (!missing) update("usage_update", { used: 12260, size: 1048576 });
-          await mcp("tools/call", { name: "read", arguments: { path: "second.txt" } });
+          const second = { path: "second.txt" };
+          if (!await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: second })) {
+            throw new Error("Second read denied");
+          }
+          await mcp("tools/call", { name: "read", arguments: second });
           if (!missing) update("usage_update", { used: 12318, size: 1048576 });
         }
         if (input.includes("REVOKE_TOOL_TEST")) {
