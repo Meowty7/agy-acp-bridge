@@ -188,7 +188,7 @@ export default Plugin.define({
       const pkg = "@meowty7/agy-acp-bridge";
       // OpenCode 2.5.1 caches SDKs and models across plugin reloads, even after cleanup.
       const sdkInstance = crypto.randomUUID();
-      const sdk = createNative({ provider: providerKey });
+      const sdk = createNative({ provider: providerKey, nativeIdleMinutes: opts.nativeIdleMinutes });
       await ctx.aisdk.hook("sdk", (event) => {
         if (event.package === pkg) event.sdk = sdk;
       }, { providerID });

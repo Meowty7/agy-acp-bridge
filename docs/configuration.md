@@ -93,12 +93,20 @@ OpenCode for permission checks and execution. Only advertised OpenCode tools are
 Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`. Native mode
 already separates request types. It does not need `turnHandling` or `hooksOnly`.
 
-Each active conversation has its own process. The plugin reuses it for matching history,
-model, instructions and tools for up to ten minutes of inactivity. After expiry, a restart
-or a history change, it loads the history supplied by OpenCode. Title, generation and
-compaction requests run separately without tools. Parallel calls are handed to OpenCode
-one at a time. HTTP bridge settings for session files,
-tool-result folding and TOON do not apply.
+Each active conversation has its own process. The plugin reuses it while the history,
+model, instructions and tools match. The idle timer resets after each completed reply
+and defaults to ten minutes. After expiry, a restart or a history change, the plugin
+loads the history supplied by OpenCode.
+
+In this checkout, set `"options": { "native": true, "nativeIdleMinutes": 30 }` to keep
+the process available for half an hour. Use a whole number from 1 to 60. A longer
+timeout keeps more processes in memory. Reordering tools or JSON schema keys preserves
+the session. Changes to tool names, descriptions or schema values start a new session
+on the next user turn.
+
+Title, generation and compaction requests run separately without tools. Parallel calls
+are handed to OpenCode one at a time. HTTP bridge settings for session files, tool-result
+folding and TOON do not apply.
 
 **Tool results and interruptions.** Changes to system reminders or tool descriptions between
 steps do not invalidate a matching result. The plugin still checks the model, conversation

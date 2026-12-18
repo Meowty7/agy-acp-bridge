@@ -61,6 +61,57 @@ test("native ACP sends instructions once, resumes by matching history, isolates 
   assert.equal(events().filter((e) => e === "system").length, 3);
 });
 
+for (const minutes of [undefined, 30]) {
+  test(`native idle expiry resets after each reply (${minutes ?? 10} minutes)`, async (t) => {
+    const { model, events } = await fixture(t, {}, { nativeIdleMinutes: minutes });
+    const timers = [];
+    const schedule = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+      const timer = schedule(fn, ms, ...args);
+      timers.push({ fn, ms });
+      return timer;
+    });
+    const prompt = [user("next")];
+    for (let i = 0; i < 2; i++) {
+      const answer = text(await stream(model, request(prompt)));
+      prompt.push(assistant(answer), user("next"));
+      assert.equal(timers.at(-1).ms, (minutes ?? 10) * 60000);
+    }
+    assert.equal(events().filter((e) => e === "init").length, 1);
+    timers.at(-1).fn();
+    await stream(model, request(prompt));
+    assert.equal(events().filter((e) => e === "init").length, 2);
+  });
+}
+
+test("tool and schema key order do not restart ACP, but changes to their meaning do", async (t) => {
+  const { model, events } = await fixture(t);
+  const other = { ...read, name: "list" };
+  const req = request([user("FIRST_TEST")]);
+  req.tools = [read, { ...other, inputSchema: { type: "object", properties: { a: {}, b: {} } } }];
+  assert.equal(text(await stream(model, req)), "one");
+  req.prompt.push(assistant("one"), user("next"));
+  req.tools = [{ ...other, inputSchema: { properties: { b: {}, a: {} }, type: "object" } }, read];
+  assert.equal(text(await stream(model, req)), "two");
+  assert.equal(events().filter((e) => e === "init").length, 1);
+  for (const change of [
+    () => { req.tools[0] = other; },
+    () => { req.tools[0] = { ...other, description: "Different instructions" }; },
+    () => { req.tools.pop(); },
+    () => { req.prompt[0].content += " updated"; },
+    () => { req.headers["X-Agy-Effort"] = "high"; },
+  ]) {
+    const before = events().filter((e) => e === "init").length;
+    change();
+    req.prompt.push(assistant("two"), user("next"));
+    const answer = text(await stream(model, req));
+    assert.equal(events().filter((e) => e === "init").length, before + 1);
+    req.prompt.push(assistant(answer), user("next"));
+    assert.equal(text(await stream(model, req)), "two");
+    assert.equal(events().filter((e) => e === "init").length, before + 1);
+  }
+});
+
 test("native tool calls resume the original ACP prompt with text and media", async (t) => {
   const { model, events } = await fixture(t);
   const req = { ...request([user("TOOL_TEST")]), tools: [read] };

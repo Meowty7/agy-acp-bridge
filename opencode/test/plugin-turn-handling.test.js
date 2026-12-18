@@ -103,6 +103,14 @@ test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", asyn
   await cleanup();
 });
 
+test("native idle timeout accepts only whole minutes from 1 through 60", async () => {
+  for (const nativeIdleMinutes of [0, -1, 1.5, 61, "30", null]) {
+    const fake = fakeCtx({ options: { native: true, nativeIdleMinutes } });
+    fake.ctx.aisdk = { hook() {} };
+    await assert.rejects(runSetup(fake), /nativeIdleMinutes/);
+  }
+});
+
 test("a native plugin reload cannot reuse a disposed SDK from OpenCode's location cache", async (t) => {
   const cache = new Map();
   async function load() {

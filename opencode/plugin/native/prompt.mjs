@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BridgeError } from "./acp.mjs";
 
-export function digest(value) {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export function digest(value, replacer) {
+  return createHash("sha256").update(JSON.stringify(value, replacer)).digest("hex");
+}
+
+function sortedKeys(_, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
 }
 
 function image({ mediaType, data }) {
@@ -63,7 +68,9 @@ export function request(modelId, options) {
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
     .map(({ name, description = "", inputSchema }) => ({ name, description, inputSchema }));
-  return { modelId, key, system, messages, tools, config: digest([modelId, system, tools]) };
+  // Discovery order can change between turns. Keep the original order on the wire.
+  const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  return { modelId, key, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.

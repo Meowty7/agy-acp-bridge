@@ -95,6 +95,7 @@ class Session {
     this.modelId = input.modelId;
     this.tools = input.tools;
     this.key = input.key;
+    this.idleMs = config.nativeIdleMinutes * 60000;
     this.toolHoldMs = config.toolHoldMs ?? 150000;
     this.acp = new Acp(config, {
       onFailure: () => this.close(new BridgeError()),
@@ -271,7 +272,7 @@ class Session {
       this.history.answer = digest(this.step.answer.trim());
       this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", this.usage(result.usage));
       this.step = undefined;
-      if (this.key) this.timeout(600000);
+      if (this.key) this.timeout(this.idleMs);
       else this.close();
     }
   }
@@ -292,6 +293,11 @@ async function generate(model, options) {
 }
 
 export function createNative(config = {}) {
+  const { nativeIdleMinutes = 10 } = config;
+  if (!Number.isInteger(nativeIdleMinutes) || nativeIdleMinutes < 1 || nativeIdleMinutes > 60) {
+    throw new Error("agy-acp-bridge: nativeIdleMinutes must be an integer between 1 and 60");
+  }
+  config = { ...config, nativeIdleMinutes };
   const sessions = new Map();
   const closing = new Set();
   let disposed = false;
