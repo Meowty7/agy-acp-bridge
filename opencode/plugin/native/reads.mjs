@@ -137,8 +137,10 @@ export class LiveReads {
     return { ...result, content: [{ ...block, text }] };
   }
 
-  metrics() {
-    return ` dedup=${this.mode} liveReads=${this.liveReads} liveBytes=${this.liveBytes}` +
+  takeMetrics() {
+    const metrics = ` dedup=${this.mode} liveReads=${this.liveReads} liveBytes=${this.liveBytes}` +
       ` wouldSaveBytes=${this.wouldSaveBytes} liveSavedBytes=${this.liveSavedBytes}`;
+    this.liveReads = this.liveBytes = this.wouldSaveBytes = this.liveSavedBytes = 0;
+    return metrics;
   }
 }

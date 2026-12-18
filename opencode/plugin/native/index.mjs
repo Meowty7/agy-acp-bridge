@@ -120,6 +120,7 @@ class Session {
   close(error = aborted()) {
     if (this.closed) return this.closed;
     clearTimeout(this.timer);
+    this.report("closed");
     this.closed = this.acp.close();
     this.reads = undefined;
     this.release(this.closed);
@@ -162,6 +163,7 @@ class Session {
   // that deadline; OpenCode still owns the running tool and its eventual result.
   deferTool() {
     this.running = false;
+    this.report("deferred");
     this.reads = undefined;
     this.deferred = { call: this.queue[0].call, done: this.pendingPrompt };
     this.timeout(1800000);
@@ -231,6 +233,21 @@ class Session {
     if (update.sessionUpdate === "agent_thought_chunk" && text && !this.priming) this.step?.delta("reasoning", text);
   }
 
+  report(segment) {
+    if (!this.metrics || !this.measurement) return;
+    if (segment && (!this.reads || (!this.toolCount && !this.reads.liveReads))) return;
+    const { kind, reused, prompts, started, summary } = this.measurement;
+    const now = Date.now();
+    const line = `agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
+      ` prompts=${prompts} repeatedLines=${summary?.repeatedLines ?? 0} savedBytes=${summary?.savedBytes ?? 0}` +
+      ` ms=${now - started}${this.reads?.takeMetrics() ?? ""}${segment ? ` segment=${segment}` : ""}`;
+    console.error(line);
+    if (this.reads) recordReadMetrics(this.acp.cwd, line);
+    // A background summary can leave the primary prompt running. Keep its read index.
+    this.toolCount = 0;
+    this.measurement = segment === "compaction" ? { kind, reused, prompts: 0, started: now } : undefined;
+  }
+
   async start(step, input, messages, result) {
     this.started = Date.now();
     this.step = step;
@@ -274,6 +291,10 @@ class Session {
       ? { repeatedLines: 0, savedBytes: 0 } : undefined;
     const turns = prompts(messages, reads);
     this.reads = this.key && this.readDedup !== "off" ? new LiveReads(this.readDedup) : undefined;
+    if (this.metrics) {
+      const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
+      this.measurement = { kind, reused, prompts: turns.length, started, summary: reads };
+    }
     this.running = true;
     for (const prompt of turns) {
       this.priming = prompt !== turns.at(-1);
@@ -291,14 +312,7 @@ class Session {
       this.running = false;
       this.step.delta("text", tail);
       this.history.answer = digest(this.step.answer.trim());
-      if (this.metrics) {
-        const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
-        const line = `agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
-          ` prompts=${turns.length} repeatedLines=${reads?.repeatedLines ?? 0} savedBytes=${reads?.savedBytes ?? 0}` +
-          ` ms=${Date.now() - started}${this.reads?.metrics() ?? ""}`;
-        console.error(line);
-        if (this.reads) recordReadMetrics(this.acp.cwd, line);
-      }
+      this.report();
       this.reads = undefined;
       this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", this.usage(result.usage));
       this.step = undefined;
@@ -336,6 +350,7 @@ export function createNative(config = {}) {
   let disposed = false;
 
   function acquire(input) {
+    if (input.kind === "compaction") sessions.get(input.sessionID)?.report("compaction");
     const key = input.key || Symbol();
     const previous = sessions.get(key);
     if (previous?.step) throw new BridgeError(409, "Session already active");

@@ -63,7 +63,8 @@ export function request(modelId, options, config = {}) {
   }
   const kind = headers.get("x-agy-request-kind") ?? "primary";
   if (kind === "compaction" && config.nativeCompactionModel) modelId = config.nativeCompactionModel;
-  const key = kind === "primary" && (headers.get("x-agy-session-id") || headers.get("x-opencode-session-id"));
+  const sessionID = headers.get("x-agy-session-id") || headers.get("x-opencode-session-id");
+  const key = kind === "primary" && sessionID;
   let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
   const choice = options.toolChoice;
@@ -81,7 +82,7 @@ export function request(modelId, options, config = {}) {
   }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { modelId, kind, key, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
+  return { modelId, kind, key, sessionID, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.

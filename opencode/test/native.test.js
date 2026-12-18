@@ -477,6 +477,77 @@ for (const [mode, drop] of [[undefined], ["off"], ["observe"], ["adaptive"], ["a
 });
 }
 
+async function pendingReads(model) {
+  const req = { ...request([user("LIVE_READS")]), tools: [read] };
+  const value = `1: ${"a".repeat(100)}\n2: ${"b".repeat(100)}`;
+  for (let i = 0; i < 3; i++) {
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    const output = { type: "text", value: i ? `${value}\n3: NEW_LINE` : value };
+    req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+      type: "tool-result", toolCallId: call.toolCallId, toolName: "read", output,
+    }] });
+  }
+  return req;
+}
+
+for (const mode of ["observe", "adaptive"]) {
+  test(`live read metrics survive ${mode} compaction and count each result once`, async (t) => {
+    const { model, events, dir, sdk } = await fixture(t, {}, { nativeReadDedup: mode, nativeMetrics: true });
+    t.mock.method(console, "error", () => {});
+    const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
+    const req = await pendingReads(model);
+    const summary = request([user("summary")], "compaction");
+    await stream(model, { ...summary, headers: { ...summary.headers, "x-agy-session-id": "another" } });
+    assert.equal(fs.existsSync(file), false);
+    await stream(model, summary);
+    const first = fs.readFileSync(file, "utf8");
+    assert.match(first, /kind=primary .*tools=3 prompts=1 .*liveReads=2 .*wouldSaveBytes=[1-9]\d+ .*segment=compaction/);
+    assert.match(first, mode === "adaptive" ? /liveSavedBytes=[1-9]\d+/ : /liveSavedBytes=0/);
+    await stream(model, summary);
+    assert.equal(fs.readFileSync(file, "utf8"), first);
+    assert.equal(text(await stream(model, req)), "done");
+    assert.equal(events().filter((s) => s === "reference").length, mode === "adaptive" ? 1 : 0);
+    await sdk.close();
+    const lines = fs.readFileSync(file, "utf8").trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.match(lines[1], /tools=0 prompts=0 .*liveReads=1 .*wouldSaveBytes=0 liveSavedBytes=0/);
+  });
+}
+
+test("live read metrics survive replacement without a native summary request", async (t) => {
+  const { model, dir, sdk } = await fixture(t, {}, { nativeReadDedup: "observe", nativeMetrics: true });
+  t.mock.method(console, "error", () => {});
+  await pendingReads(model);
+  await stream(model, request([user("replacement")]));
+  await sdk.close();
+  const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
+  const lines = fs.readFileSync(file, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /liveReads=2 .*segment=closed/);
+  assert.match(lines[1], /liveReads=0 /);
+});
+
+test("live read metrics survive deferral and are not counted again on close", async (t) => {
+  const { model, dir, sdk, events } = await fixture(t, {}, {
+    nativeReadDedup: "adaptive", nativeMetrics: true, toolHoldMs: 5000,
+  });
+  t.mock.method(console, "error", () => {});
+  const schedule = globalThis.setTimeout;
+  let defer;
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    if (ms > 4000 && ms <= 5000) defer = fn;
+    return schedule(fn, ms, ...args);
+  });
+  await pendingReads(model);
+  defer();
+  const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
+  const line = fs.readFileSync(file, "utf8");
+  assert.match(line, /liveReads=2 .*liveSavedBytes=[1-9]\d+ segment=deferred/);
+  await sdk.close();
+  assert.equal(fs.readFileSync(file, "utf8"), line);
+  assert.equal(events().filter((v) => v === "prompt").length, 1);
+});
+
 test("live read metrics are bounded and a cache failure leaves the turn successful", async (t) => {
   const { model, dir } = await fixture(t, {}, { nativeReadDedup: "observe", nativeMetrics: true });
   const logs = [];
