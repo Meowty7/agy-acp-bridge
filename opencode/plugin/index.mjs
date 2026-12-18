@@ -197,6 +197,7 @@ export default Plugin.define({
       const sdk = createNative({
         provider: providerKey, nativeIdleMinutes: opts.nativeIdleMinutes, nativeCompactionModel,
         nativeCompactReads: opts.nativeCompactReads === true, nativeMetrics: opts.nativeMetrics === true,
+        nativeReadDedup: opts.nativeReadDedup,
       });
       await ctx.aisdk.hook("sdk", (event) => {
         if (event.package === pkg) event.sdk = sdk;

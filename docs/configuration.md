@@ -117,6 +117,32 @@ errors and media stay in the summary input. Each summary starts with an empty in
 OpenCode still runs every requested tool and retains its full result. The option is
 off by default.
 
+**Live reads (checkout only).** `nativeReadDedup` controls what the primary model
+receives after OpenCode has executed and validated a `read`. It is independent of
+`nativeCompactReads`. For an initial measurement, use these plugin options:
+
+```json
+{
+  "native": true,
+  "nativeReadDedup": "observe",
+  "nativeMetrics": true
+}
+```
+
+| `nativeReadDedup` | Behavior |
+| --- | --- |
+| `off` (default) | Pass through every result without indexing live reads. |
+| `observe` | Send the original result and calculate how many bytes adaptive mode would save. |
+| `adaptive` | Replace repeated ranges with a shorter reference. Keep new lines, edits and one line on either side of edits. Ask for the same range again to receive it in full. |
+
+The plugin compares fingerprints of the path, line number and current line text.
+Every read still runs. OpenCode keeps the complete result for display and history.
+Only successful, numbered text reads up to 64 KiB qualify. Errors, images, other
+tools and unfamiliar formats pass through. Each primary prompt starts with a fresh
+index of up to 8,192 lines. Entries expire after five minutes. A new turn, a context
+drop or a deferred tool clears the index. To disable live deduplication, remove
+`nativeReadDedup` or set it to `"off"`.
+
 Set `"nativeMetrics": true` in the same `options` to log one line to stderr per
 completed ACP turn. It reports the request kind, process reuse, tool count, ACP
 prompt count and elapsed milliseconds including tool waits. With `nativeCompactReads`
@@ -124,6 +150,14 @@ enabled, `repeatedLines` counts matching lines in the summary input, including s
 ranges kept verbatim. `savedBytes` counts the actual reduction before ACP chunking.
 Both counters are zero for other requests. The log omits paths, identifiers and
 message text. Remove the option to disable logging.
+
+With live reads enabled, metrics also include `liveReads` and `liveBytes` for
+eligible results, `wouldSaveBytes` for the simulated reduction and `liveSavedBytes`
+for the bytes actually removed. In `observe`, `liveSavedBytes` stays at zero.
+Completed primary turns also write this aggregate line to
+`$XDG_CACHE_HOME/agy-acp-bridge/native/read-metrics.log` (default cache: `~/.cache`).
+The log starts over at 64 KiB. Byte counts exclude protocol overhead and do not
+measure billed tokens.
 
 For a separate summary model limited to this native provider, set
 `"nativeCompactionModel": "gemini-4-hydrogen-low"` in its plugin `options`.

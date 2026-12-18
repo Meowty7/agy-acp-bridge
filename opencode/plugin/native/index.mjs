@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Acp, BridgeError } from "./acp.mjs";
 import { continuation, digest, prompts, request, resultIndex, toolResult } from "./prompt.mjs";
+import { LiveReads, recordReadMetrics } from "./reads.mjs";
 
 const aborted = () => new DOMException("Aborted", "AbortError");
 const safeError = (err) => err instanceof BridgeError || err?.name === "AbortError" ? err : new BridgeError();
@@ -97,6 +98,7 @@ class Session {
     this.key = input.key;
     this.idleMs = config.nativeIdleMinutes * 60000;
     this.compactReads = config.nativeCompactReads === true;
+    this.readDedup = config.nativeReadDedup;
     this.metrics = config.nativeMetrics === true;
     this.toolHoldMs = config.toolHoldMs ?? 150000;
     this.acp = new Acp(config, {
@@ -119,6 +121,7 @@ class Session {
     if (this.closed) return this.closed;
     clearTimeout(this.timer);
     this.closed = this.acp.close();
+    this.reads = undefined;
     this.release(this.closed);
     this.parked?.detach();
     this.step?.fail(error);
@@ -136,7 +139,7 @@ class Session {
     return new Promise((resolve, reject) => {
       const cancel = () => this.close(aborted());
       signal.addEventListener("abort", cancel, { once: true });
-      this.queue.push({ call, deadline: Date.now() + this.toolHoldMs, reject, resolve: (result) => {
+      this.queue.push({ call, known: this.reads?.sequence, deadline: Date.now() + this.toolHoldMs, reject, resolve: (result) => {
         signal.removeEventListener("abort", cancel);
         resolve(result);
       } });
@@ -159,6 +162,7 @@ class Session {
   // that deadline; OpenCode still owns the running tool and its eventual result.
   deferTool() {
     this.running = false;
+    this.reads = undefined;
     this.deferred = { call: this.queue[0].call, done: this.pendingPrompt };
     this.timeout(1800000);
     this.acp.write({ method: "session/cancel", params: { sessionId: this.acp.id } });
@@ -215,8 +219,10 @@ class Session {
     if (!this.running || this.closed) return;
     if (this.step) this.timeout(1800000);
     const text = update.content?.text;
-    if (update.sessionUpdate === "usage_update" && tokenCount(update.used)) {
-      this.used = update.used;
+    if (update.sessionUpdate === "usage_update" && tokenCount(update.used) !== undefined) {
+      // Zero can be a placeholder. Invalidate references without reporting an empty context.
+      if (update.used === 0 || update.used < (this.used ?? this.previousUsed)) this.reads?.reset();
+      if (update.used > 0) this.used = update.used;
     }
     if (update.sessionUpdate === "agent_message_chunk" && text) {
       const delta = this.warnings.read(text);
@@ -234,6 +240,12 @@ class Session {
       this.parked = undefined;
       this.timeout(1800000);
       if (!this.deferred) {
+        const { call, known } = this.queue[0];
+        if (this.reads && call.toolName === "read") {
+          const output = input.messages[resultIndex(input.messages)].content[0].output;
+          if (output.type === "text" || output.type === "content") result = this.reads.apply(call, result, known);
+          else this.reads.reset();
+        }
         this.queue.shift().resolve(result);
         if (input.config !== this.config) this.restrictTools(input.tools);
         this.offer();
@@ -261,6 +273,7 @@ class Session {
     const reads = this.compactReads && input.kind === "compaction"
       ? { repeatedLines: 0, savedBytes: 0 } : undefined;
     const turns = prompts(messages, reads);
+    this.reads = this.key && this.readDedup !== "off" ? new LiveReads(this.readDedup) : undefined;
     this.running = true;
     for (const prompt of turns) {
       this.priming = prompt !== turns.at(-1);
@@ -280,10 +293,13 @@ class Session {
       this.history.answer = digest(this.step.answer.trim());
       if (this.metrics) {
         const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
-        console.error(`agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
+        const line = `agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
           ` prompts=${turns.length} repeatedLines=${reads?.repeatedLines ?? 0} savedBytes=${reads?.savedBytes ?? 0}` +
-          ` ms=${Date.now() - started}`);
+          ` ms=${Date.now() - started}${this.reads?.metrics() ?? ""}`;
+        console.error(line);
+        if (this.reads) recordReadMetrics(this.acp.cwd, line);
       }
+      this.reads = undefined;
       this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", this.usage(result.usage));
       this.step = undefined;
       if (this.key) this.timeout(this.idleMs);
@@ -307,11 +323,14 @@ async function generate(model, options) {
 }
 
 export function createNative(config = {}) {
-  const { nativeIdleMinutes = 10 } = config;
+  const { nativeIdleMinutes = 10, nativeReadDedup = "off" } = config;
+  if (!["off", "observe", "adaptive"].includes(nativeReadDedup)) {
+    throw new Error("agy-acp-bridge: nativeReadDedup must be off, observe or adaptive");
+  }
   if (!Number.isInteger(nativeIdleMinutes) || nativeIdleMinutes < 1 || nativeIdleMinutes > 60) {
     throw new Error("agy-acp-bridge: nativeIdleMinutes must be an integer between 1 and 60");
   }
-  config = { ...config, nativeIdleMinutes };
+  config = { ...config, nativeIdleMinutes, nativeReadDedup };
   const sessions = new Map();
   const closing = new Set();
   let disposed = false;

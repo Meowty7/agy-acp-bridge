@@ -103,6 +103,14 @@ test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", asyn
   await cleanup();
 });
 
+test("live read dedup rejects unknown modes before creating the native SDK", async () => {
+  for (const nativeReadDedup of [true, null, "auto", "adaptive "]) {
+    const fake = fakeCtx({ options: { native: true, nativeReadDedup } });
+    fake.ctx.aisdk = { hook() {} };
+    await assert.rejects(runSetup(fake), /nativeReadDedup/);
+  }
+});
+
 test("native compaction accepts only catalog ACP model IDs", async () => {
   for (const nativeCompactionModel of ["gemini-4-hydrogen-low", "unknown", "gemini-4-neon", null]) {
     const fake = fakeCtx({ options: { native: true, nativeCompactionModel } });

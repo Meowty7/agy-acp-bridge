@@ -101,7 +101,20 @@ async function handle({ method, id, params }) {
     const missing = input.includes("MISSING_USAGE");
     update("usage_update", { used: 0, size: 1048576 });
     if (!missing) update("usage_update", { used: metered ? 12156 : 121, size: 1048576 });
-    if (input.includes("PARK_TEST")) {
+    if (input.includes("LIVE_READS")) {
+      for (let i = 0; i < 3; i++) {
+        if (i === 1 && input.includes("DROP_OCCUPANCY")) {
+          update("usage_update", { used: 800, size: 1048576 });
+          update("usage_update", { used: input.includes("DROP_OCCUPANCY_ZERO") ? 0 : 500, size: 1048576 });
+        }
+        const args = { path: "sample.txt", offset: 1, limit: i ? 3 : 2 };
+        const result = await mcp("tools/call", { name: "read", arguments: args });
+        const body = result.content[0].text;
+        log(body.includes("unchanged from earlier read") ? "reference" : "full");
+        if (i === 1 && !body.includes("3: NEW_LINE")) log("missing-tail");
+      }
+      text("done");
+    } else if (input.includes("PARK_TEST")) {
       const value = await mcp("tools/call", { name: "shell", arguments: { command: "sleep 30", description: "Wait for cancellation" } });
       log(value ? "unexpected-resume" : "cancelled-rpc");
       text("unexpected");

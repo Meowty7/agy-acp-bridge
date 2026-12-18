@@ -24,7 +24,7 @@ async function fixture(t, env = {}, options = {}) {
   });
   const model = sdk.languageModel("gemini-4-neon-medium");
   const events = () => fs.readFileSync(trace, "utf8").trim().split("\n");
-  return { model, events, sdk };
+  return { model, events, sdk, dir };
 }
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
@@ -434,4 +434,60 @@ test("nativeMetrics reports only aggregate turn and compaction counters", async 
   }
   assert.match(lines[1], /reused=true tools=2 prompts=1/);
   assert.match(lines[2], /kind=compaction reused=false tools=0 prompts=1 repeatedLines=702 savedBytes=[1-9]\d+/);
+});
+
+for (const [mode, drop] of [[undefined], ["off"], ["observe"], ["adaptive"], ["adaptive", 500], ["adaptive", 0]]) {
+  const scenario = drop === undefined ? "and rereads" : `after a context drop to ${drop}`;
+  test(`live read results: ${mode ?? "default"} preserves history ${scenario}`, async (t) => {
+    const logs = [];
+    t.mock.method(console, "error", (line) => logs.push(line));
+    const { model, events, dir } = await fixture(t, {}, { nativeReadDedup: mode, nativeMetrics: true });
+    const task = drop === undefined ? "LIVE_READS" : `LIVE_READS DROP_OCCUPANCY${drop === 0 ? "_ZERO" : ""}`;
+    const req = { ...request([user(task)]), tools: [read] };
+    const base = `1: ${"private".repeat(24)}\n2: ${"α".repeat(100)}`;
+    for (let turn = 0; turn < 2; turn++) {
+      if (turn) req.prompt.push(assistant("done"), user(task));
+      for (let i = 0; i < 3; i++) {
+        const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+        assert.equal(call.toolName, "read");
+        const value = i ? `${base}\n3: NEW_LINE` : base;
+        const output = Object.freeze({ type: "text", value });
+        req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+          type: "tool-result", toolCallId: call.toolCallId, toolName: "read", output,
+        }] });
+      }
+      assert.equal(text(await stream(model, req)), "done");
+      assert.equal(req.prompt.at(-1).content[0].output.value, `${base}\n3: NEW_LINE`);
+    }
+    const pattern = drop !== undefined ? ["full", "full", "reference"] : ["full", mode === "adaptive" ? "reference" : "full", "full"];
+    assert.deepEqual(events().filter((v) => ["full", "reference", "missing-tail"].includes(v)), [...pattern, ...pattern]);
+    assert.equal(events().filter((v) => v === "init").length, 1);
+    assert.equal(logs.length, 2);
+    const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
+    if (!mode || mode === "off") assert.equal(fs.existsSync(file), false);
+    else assert.deepEqual(fs.readFileSync(file, "utf8").trim().split("\n"), logs);
+    for (const line of logs) {
+      assert.doesNotMatch(line, /private|sample\.txt|session-1|NEW_LINE/);
+      if (!mode || mode === "off") assert.doesNotMatch(line, /dedup=/);
+      else {
+        assert.match(line, new RegExp(`dedup=${mode} liveReads=3 liveBytes=\\d+ wouldSaveBytes=[1-9]\\d+`));
+        assert.match(line, mode === "adaptive" ? /liveSavedBytes=[1-9]\d+/ : /liveSavedBytes=0/);
+      }
+    }
+});
+}
+
+test("live read metrics are bounded and a cache failure leaves the turn successful", async (t) => {
+  const { model, dir } = await fixture(t, {}, { nativeReadDedup: "observe", nativeMetrics: true });
+  const logs = [];
+  t.mock.method(console, "error", (line) => logs.push(line));
+  const root = path.join(dir, "agy-acp-bridge", "native");
+  fs.mkdirSync(root, { recursive: true });
+  const file = path.join(root, "read-metrics.log");
+  fs.writeFileSync(file, "x".repeat(65535));
+  assert.equal(text(await stream(model, request([user("FIRST_TEST")]))), "one");
+  assert.equal(fs.readFileSync(file, "utf8"), logs[0] + "\n");
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  assert.equal(text(await stream(model, request([user("another")]))), "two");
 });

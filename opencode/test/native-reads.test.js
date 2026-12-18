@@ -111,3 +111,91 @@ test("the native summary model overrides the primary effort only for explicit co
       kind === "compaction" ? config.nativeCompactionModel : "gemini-4-neon-high");
   }
 });
+
+async function live(mode = "adaptive") {
+  const { LiveReads } = await import("../plugin/native/reads.mjs");
+  const tracker = new LiveReads(mode);
+  function send(text, { path = "test.ts", offset = 1, name = "read", error = false,
+    extra = [], known, now } = {}) {
+    const call = { toolName: name, input: JSON.stringify({ path, offset }) };
+    const result = { content: [{ type: "text", text }, ...extra], isError: error };
+    const original = structuredClone(result);
+    const output = tracker.apply(call, result, known, now);
+    assert.deepEqual(result, original);
+    return output.content[0].text;
+  }
+  return { tracker, send };
+}
+
+test("live read observation measures the same UTF-8 bytes adaptive would save", async () => {
+  const history = `${one}\n${two}`;
+  const latest = `Read file test.ts, lines 2-3\n${two}\n${three}\n[Output truncated. Continue reading with offset: 4]`;
+  const adaptive = await live();
+  const observe = await live("observe");
+  for (const { send } of [adaptive, observe]) assert.equal(send(history), history);
+  assert.equal(observe.send(latest, { offset: 2 }), latest);
+  const reduced = adaptive.send(latest, { offset: 2 });
+  assert.ok(reduced.includes(`Read file test.ts, lines 2-3\n[lines 2-2 unchanged from earlier read]\n${three}\n[Output truncated.`));
+  const saved = Buffer.byteLength(latest) - Buffer.byteLength(reduced);
+  assert.ok(saved > 0);
+  for (const { tracker, send } of [adaptive, observe]) {
+    assert.equal(send(latest, { offset: 2 }), latest);
+    assert.equal(tracker.wouldSaveBytes, saved);
+  }
+  assert.equal(observe.tracker.liveSavedBytes, 0);
+  assert.equal(adaptive.tracker.liveSavedBytes, saved);
+});
+
+test("live read edits and reversions always include neighboring lines", async () => {
+  const { send } = await live();
+  const original = [one, two, three, `4: ${"d".repeat(80)}`, `5: ${"e".repeat(80)}`].join("\n");
+  const edited = original.replace(three, "3: changed");
+  assert.equal(send(original), original);
+  const result = send(edited);
+  assert.ok(result.includes(`${two}\n3: changed\n4: `));
+  assert.ok(!result.includes(one));
+  assert.ok(send(original).includes(`${two}\n${three}\n4: `));
+});
+
+test("live read keeps other tools, failures, media, ambiguous and oversized results intact", async () => {
+  for (const options of [{ name: "grep" }, { name: "shell" }, { error: true },
+    { extra: [{ type: "image", data: "AQ==" }] }, { offset: 2 }]) {
+    const { send } = await live();
+    assert.equal(send(one, options), one);
+    assert.equal(send(one), one);
+    assert.equal(send(one, options), one);
+  }
+  const { send } = await live();
+  assert.equal(send(one), one);
+  assert.equal(send(one, { path: "other" }), one);
+  for (const raw of [`header\n${one}`, `${one}\n${three}`, "1: x", `1: ${"z".repeat(65537)}`]) {
+    const { send } = await live();
+    assert.equal(send(raw), raw);
+    assert.equal(send(raw), raw);
+  }
+});
+
+test("live read recovery instructions only accompany adaptive read tools", async () => {
+  const { request } = await native;
+  const options = { prompt: [], headers: { "x-agy-session-id": "local" }, tools: [{ type: "function", name: "read" }] };
+  assert.equal(request("model", options, { nativeReadDedup: "observe" }).system, "");
+  assert.match(request("model", options, { nativeReadDedup: "adaptive" }).system, /request the same range again/i);
+  options.toolChoice = { type: "none" };
+  assert.equal(request("model", options, { nativeReadDedup: "adaptive" }).system, "");
+});
+
+test("live read falls back to full text after expiry, capacity, context reset or concurrent requests", async () => {
+  const { tracker, send } = await live();
+  assert.equal(send(one, { now: 0 }), one);
+  assert.equal(send(one, { now: 300001 }), one);
+  tracker.reset();
+  assert.equal(send(one), one);
+  const known = tracker.sequence;
+  assert.equal(send(two, { offset: 2 }), two);
+  assert.equal(send(two, { offset: 2, known }), two);
+  for (let i = 0; i < 9; i++) {
+    const text = Array.from({ length: 1000 }, (_, j) => `${j + 1}: contents`).join("\n");
+    send(text, { path: `file-${i}` });
+  }
+  assert.equal(send(one), one);
+});

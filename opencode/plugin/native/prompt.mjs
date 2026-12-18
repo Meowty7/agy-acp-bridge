@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BridgeError } from "./acp.mjs";
+import { compactRead } from "./reads.mjs";
 
 export function digest(value, replacer) {
   return createHash("sha256").update(JSON.stringify(value, replacer)).digest("hex");
@@ -75,6 +76,9 @@ export function request(modelId, options, config = {}) {
       system += " Use grep to locate relevant lines first. Its regex syntax excludes look-around and backreferences.";
     }
   }
+  if (config.nativeReadDedup === "adaptive" && tools.some((t) => t.name === "read")) {
+    system += "\n\nA read may reference unchanged lines shown earlier. If you need the full text, request the same range again.";
+  }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   return { modelId, kind, key, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
@@ -98,42 +102,6 @@ function readInput(assistant, result) {
   const { input } = calls[0];
   if (typeof input !== "string") return input;
   try { return JSON.parse(input); } catch { return; }
-}
-
-// Only the summary copy is shortened. Compare the most recent version of each line
-// so a change followed by a revert still appears in the transcript.
-function compactRead(files, input, text, metrics) {
-  const path = input?.path ?? input?.filePath;
-  if (typeof path !== "string" || !path || typeof text !== "string") return text;
-  const offset = input.offset ?? 1;
-  if (!Number.isSafeInteger(offset) || offset < 1) return text;
-  const lines = text.split("\n");
-  const header = /^Read file .+, lines (\d+)-(\d+)$/.exec(lines[0]);
-  if (header) lines.shift();
-  let count = 0;
-  while (count < lines.length && lines[count].startsWith(`${offset + count}: `)) count++;
-  if (!count || lines.slice(count).some((line) => /^\d+: /.test(line))) return text;
-  if (header && (Number(header[1]) !== offset || Number(header[2]) !== offset + count - 1)) return text;
-
-  const previous = files.get(path) ?? new Map();
-  files.set(path, previous);
-  const out = header ? [header[0]] : [];
-  for (let i = 0; i < count;) {
-    if (previous.get(offset + i) !== lines[i]) {
-      previous.set(offset + i, lines[i]);
-      out.push(lines[i++]);
-      continue;
-    }
-    const start = i;
-    while (i < count && previous.get(offset + i) === lines[i]) i++;
-    const original = lines.slice(start, i).join("\n");
-    const marker = `[lines ${offset + start}-${offset + i - 1} unchanged from earlier read]`;
-    const saved = Buffer.byteLength(original) - Buffer.byteLength(marker);
-    metrics.repeatedLines += i - start;
-    metrics.savedBytes += Math.max(0, saved);
-    out.push(saved > 0 ? marker : original);
-  }
-  return out.concat(lines.slice(count)).join("\n");
 }
 
 // agy silently drops text after ~192 KB per turn. Prime with complete UTF-8 chunks.
