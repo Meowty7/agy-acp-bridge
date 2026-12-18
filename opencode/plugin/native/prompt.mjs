@@ -54,7 +54,7 @@ export function toolResult(messages, index, call, previous) {
   return { content, isError: /^(error-|execution-denied)/.test(part.output.type) };
 }
 
-export function request(modelId, options) {
+export function request(modelId, options, compactReads = false) {
   const headers = new Headers(options.headers);
   const effort = headers.get("x-agy-effort");
   if (/^(low|medium|high|xhigh)$/.test(effort)) {
@@ -62,15 +62,21 @@ export function request(modelId, options) {
   }
   const kind = headers.get("x-agy-request-kind") ?? "primary";
   const key = kind === "primary" && (headers.get("x-agy-session-id") || headers.get("x-opencode-session-id"));
-  const system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
   const choice = options.toolChoice;
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
     .map(({ name, description = "", inputSchema }) => ({ name, description, inputSchema }));
+  if (compactReads && tools.some((t) => t.name === "read")) {
+    system += "\n\nUse targeted reads. Avoid overlapping ranges already in context unless the file may have changed or verification is needed.";
+    if (tools.some((t) => t.name === "grep")) {
+      system += " Use grep to locate relevant lines first. Its regex syntax excludes look-around and backreferences.";
+    }
+  }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { modelId, key, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
+  return { modelId, kind, key, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.
@@ -83,8 +89,55 @@ export function continuation(previous, messages) {
   return messages.slice(length + 1);
 }
 
+function readInput(assistant, result) {
+  if (assistant?.role !== "assistant" || result.toolName !== "read" || !result.toolCallId ||
+      !["text", "content"].includes(result.output.type)) return;
+  const calls = assistant.content.filter((p) => p.type === "tool-call" && p.toolCallId === result.toolCallId);
+  if (calls.length !== 1 || calls[0].toolName !== "read") return;
+  const { input } = calls[0];
+  if (typeof input !== "string") return input;
+  try { return JSON.parse(input); } catch { return; }
+}
+
+// Only the summary copy is shortened. Compare the most recent version of each line
+// so a change followed by a revert still appears in the transcript.
+function compactRead(files, input, text, metrics) {
+  const path = input?.path ?? input?.filePath;
+  if (typeof path !== "string" || !path || typeof text !== "string") return text;
+  const offset = input.offset ?? 1;
+  if (!Number.isSafeInteger(offset) || offset < 1) return text;
+  const lines = text.split("\n");
+  const header = /^Read file .+, lines (\d+)-(\d+)$/.exec(lines[0]);
+  if (header) lines.shift();
+  let count = 0;
+  while (count < lines.length && lines[count].startsWith(`${offset + count}: `)) count++;
+  if (!count || lines.slice(count).some((line) => /^\d+: /.test(line))) return text;
+  if (header && (Number(header[1]) !== offset || Number(header[2]) !== offset + count - 1)) return text;
+
+  const previous = files.get(path) ?? new Map();
+  files.set(path, previous);
+  const out = header ? [header[0]] : [];
+  for (let i = 0; i < count;) {
+    if (previous.get(offset + i) !== lines[i]) {
+      previous.set(offset + i, lines[i]);
+      out.push(lines[i++]);
+      continue;
+    }
+    const start = i;
+    while (i < count && previous.get(offset + i) === lines[i]) i++;
+    const original = lines.slice(start, i).join("\n");
+    const marker = `[lines ${offset + start}-${offset + i - 1} unchanged from earlier read]`;
+    const saved = Buffer.byteLength(original) - Buffer.byteLength(marker);
+    metrics.repeatedLines += i - start;
+    metrics.savedBytes += Math.max(0, saved);
+    out.push(saved > 0 ? marker : original);
+  }
+  return out.concat(lines.slice(count)).join("\n");
+}
+
 // agy silently drops text after ~192 KB per turn. Prime with complete UTF-8 chunks.
-export function prompts(messages) {
+export function prompts(messages, readMetrics) {
+  const files = readMetrics && new Map();
   const turns = [];
   let blocks = [];
   let bytes = 0;
@@ -104,7 +157,7 @@ export function prompts(messages) {
       }
     }
   }
-  for (const { role, content } of messages) {
+  for (const [index, { role, content }] of messages.entries()) {
     if (messages.length > 1) append(`\n\n${role}:\n`);
     for (const part of content) {
       if (part.type === "text") append(part.text);
@@ -112,7 +165,12 @@ export function prompts(messages) {
       if (part.type === "tool-call") append(`\n${part.toolName}(${JSON.stringify(part.input)})`);
       if (part.type === "tool-result") {
         append(`${part.toolName}:\n`);
-        for (const block of outputBlocks(part.output)) {
+        const result = outputBlocks(part.output);
+        if (files && role === "tool" && result.length === 1 && result[0].type === "text") {
+          const input = readInput(messages[index - 1], part);
+          result[0].text = compactRead(files, input, result[0].text, readMetrics);
+        }
+        for (const block of result) {
           if (block.type === "text") append(block.text);
           else blocks.push(block);
         }

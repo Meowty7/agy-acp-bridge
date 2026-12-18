@@ -108,6 +108,37 @@ Title, generation and compaction requests run separately without tools. Parallel
 are handed to OpenCode one at a time. HTTP bridge settings for session files, tool-result
 folding and TOON do not apply.
 
+**Repeated reads (checkout only).** Set `nativeCompactReads` to `true` in the native
+plugin's `options` to suggest targeted reads and shorten repeated file output in
+OpenCode summaries. During each compaction the plugin compares numbered `read` results
+by path, line number and exact text. It replaces an unchanged range with a reference
+to the earlier read when the reference is shorter. Changed lines, truncation notices,
+errors and media stay in the summary input. Each summary starts with an empty index.
+OpenCode still runs every requested tool and retains its full result. The option is
+off by default.
+
+Set `"nativeMetrics": true` in the same `options` to log one line to stderr per
+completed ACP turn. It reports the request kind, process reuse, tool count, ACP
+prompt count and elapsed milliseconds including tool waits. With `nativeCompactReads`
+enabled, `repeatedLines` counts matching lines in the summary input, including short
+ranges kept verbatim. `savedBytes` counts the actual reduction before ACP chunking.
+Both counters are zero for other requests. The log omits paths, identifiers and
+message text. Remove the option to disable logging.
+
+OpenCode can use a separate summary model. For example, add this at the top level of a
+project's `opencode.json` to use Hydrogen Low for summaries in that project:
+
+```json
+{
+  "agents": {
+    "compaction": { "model": "antigravity-native/gemini-4-hydrogen#low" }
+  }
+}
+```
+
+This setting applies across the project's sessions, including sessions on other
+providers. Remove the override to use each conversation's model for summaries again.
+
 **Tool results and interruptions.** Changes to system reminders or tool descriptions between
 steps do not invalidate a matching result. The plugin still checks the model, conversation
 history, call ID, tool name and arguments.

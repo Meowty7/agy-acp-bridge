@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -365,4 +366,72 @@ test("aborting an active stream does not cancel the following turn", async (t) =
   assert.equal(text(await stream(model, request([user("next")]))), "two");
   await delay(20);
   assert.equal(events().filter((e) => e === "cancel").length, 1);
+});
+
+const line = (n, variant = 0) =>
+  `${n}: ${crypto.createHash("sha256").update(`${n}:${variant}`).digest("hex").repeat(2).slice(0, 116)}`;
+// 1000 unique lines are ~125 KB; these overlapping ranges add ~90 KB of repeats.
+const overlaps = [[1, 600], [250, 750], [400, 1000]];
+function readHistory(ranges, { path: file = () => "src/big.txt", variant = () => 0 } = {}) {
+  const prompt = [user("COMPACT_READS")];
+  ranges.forEach(([from, to], i) => {
+    const input = { path: file(i), offset: from, limit: to - from + 1 };
+    const value = Array.from({ length: input.limit }, (_, k) => line(from + k, variant(i))).join("\n");
+    prompt.push({ role: "assistant", content: [{ type: "tool-call", toolCallId: `r${i}`, toolName: "read", input }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: `r${i}`, toolName: "read", output: { type: "text", value } }] });
+  });
+  return prompt;
+}
+const prompts = (events) => events().filter((e) => e === "prompt").length;
+
+test("nativeCompactReads sends overlapping read results once for compaction and leaves messages untouched", async (t) => {
+  const prompt = readHistory(overlaps);
+  const values = prompt.flatMap((m) => m.content).map((p) => p.output?.value ?? "");
+  const total = values.reduce((n, v) => n + Buffer.byteLength(v), 0);
+  assert.ok(total > 205000 && total < 225000);
+  assert.ok(values.flatMap((v) => v.split("\n")).every((l) => Buffer.byteLength(l) < 1000));
+  const before = structuredClone(prompt);
+  const { model, events } = await fixture(t, {}, { nativeCompactReads: true });
+  await stream(model, request(prompt, "compaction"));
+  assert.equal(prompts(events), 1);
+  assert.deepEqual(prompt, before);
+});
+
+test("read results are not deduplicated without the option or for other request kinds", async (t) => {
+  const off = await fixture(t);
+  await stream(off.model, request(readHistory(overlaps), "compaction"));
+  assert.equal(prompts(off.events), 2);
+  const on = await fixture(t, {}, { nativeCompactReads: true });
+  await stream(on.model, request(readHistory(overlaps), "generate"));
+  assert.equal(prompts(on.events), 2);
+});
+
+test("nativeCompactReads keeps lines whose content or path differs", async (t) => {
+  const cases = {
+    "changed content": readHistory(overlaps, { variant: (i) => i }),
+    "different files": readHistory(overlaps, { path: (i) => `src/file-${i}.txt` }),
+  };
+  for (const [name, prompt] of Object.entries(cases)) {
+    const { model, events } = await fixture(t, {}, { nativeCompactReads: true });
+    await stream(model, request(prompt, "compaction"));
+    assert.equal(prompts(events), 2, name);
+  }
+});
+
+test("nativeMetrics reports only aggregate turn and compaction counters", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", (line) => lines.push(line));
+  const off = await fixture(t);
+  await stream(off.model, request([user("FIRST_TEST")]));
+  assert.deepEqual(lines, []);
+  const { model } = await fixture(t, {}, { nativeMetrics: true, nativeCompactReads: true });
+  await stream(model, { ...request([user("FIRST_TEST")]), tools: [read] });
+  await twoReads(model, [user("FIRST_TEST"), assistant("one"), user("METER_TOOL_TEST")]);
+  await stream(model, { ...request(readHistory(overlaps), "compaction"), tools: [read] });
+  assert.equal(lines.length, 3);
+  for (const line of lines) {
+    assert.match(line, /^agy-acp-bridge: native kind=(primary|compaction) reused=(true|false) tools=\d+ prompts=\d+ repeatedLines=\d+ savedBytes=\d+ ms=\d+$/);
+  }
+  assert.match(lines[1], /reused=true tools=2 prompts=1/);
+  assert.match(lines[2], /kind=compaction reused=false tools=0 prompts=1 repeatedLines=702 savedBytes=[1-9]\d+/);
 });

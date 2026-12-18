@@ -96,6 +96,8 @@ class Session {
     this.tools = input.tools;
     this.key = input.key;
     this.idleMs = config.nativeIdleMinutes * 60000;
+    this.compactReads = config.nativeCompactReads === true;
+    this.metrics = config.nativeMetrics === true;
     this.toolHoldMs = config.toolHoldMs ?? 150000;
     this.acp = new Acp(config, {
       onFailure: () => this.close(new BridgeError()),
@@ -146,6 +148,7 @@ class Session {
     if (!this.step || !this.queue.length) return;
     this.step.delta("text", this.warnings.read("", true));
     this.hasTools = true;
+    this.toolCount++;
     this.step.finish("tool-calls", this.usage(), this.queue[0].call);
     this.parked = this.step;
     this.step = undefined;
@@ -248,11 +251,16 @@ class Session {
         ...input.messages.slice(resultIndex(input.messages)),
       ];
     }
-    if (!this.acp.id) {
+    const reused = Boolean(this.acp.id);
+    const started = this.started;
+    this.toolCount = 0;
+    if (!reused) {
       this.timeout(60000);
       await this.acp.open(input.modelId, input.system, input.tools);
     }
-    const turns = prompts(messages);
+    const reads = this.compactReads && input.kind === "compaction"
+      ? { repeatedLines: 0, savedBytes: 0 } : undefined;
+    const turns = prompts(messages, reads);
     this.running = true;
     for (const prompt of turns) {
       this.priming = prompt !== turns.at(-1);
@@ -270,6 +278,12 @@ class Session {
       this.running = false;
       this.step.delta("text", tail);
       this.history.answer = digest(this.step.answer.trim());
+      if (this.metrics) {
+        const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
+        console.error(`agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
+          ` prompts=${turns.length} repeatedLines=${reads?.repeatedLines ?? 0} savedBytes=${reads?.savedBytes ?? 0}` +
+          ` ms=${Date.now() - started}`);
+      }
       this.step.finish(result.stopReason === "max_tokens" ? "length" : "stop", this.usage(result.usage));
       this.step = undefined;
       if (this.key) this.timeout(this.idleMs);
@@ -341,7 +355,7 @@ export function createNative(config = {}) {
         doGenerate(options) { return generate(this, options); },
         async doStream(options) {
           if (disposed || options.abortSignal?.aborted) throw aborted();
-          const input = request(modelId, options);
+          const input = request(modelId, options, config.nativeCompactReads === true);
           const { session, messages, result } = acquire(input);
           let step;
           return { stream: new ReadableStream({
