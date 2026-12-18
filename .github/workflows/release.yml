@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 22
       - name: test
-        run: go test -race ./... && node --test opencode/test/launcher.test.js
+        run: go test -race ./... && node --test opencode/test/*.test.js
       - name: build assets
         run: scripts/release-assets.sh "${GITHUB_REF_NAME#v}" dist
       - name: Attest build provenance

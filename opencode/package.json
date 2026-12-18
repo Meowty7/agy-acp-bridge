@@ -1,6 +1,6 @@
 {
   "name": "@meowty7/agy-acp-bridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "OpenCode plugin and OpenAI-compatible HTTP bridge for the official Antigravity ACP CLI",
   "bin": {
     "agy-acp-bridge": "bin/agy-acp-bridge.js"

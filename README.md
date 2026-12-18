@@ -10,47 +10,47 @@
 `agy-acp-bridge` connects OpenCode to the official Antigravity CLI. Sign in with `agy` and
 make sure it is on `PATH`. OpenCode runs tools under its own permissions.
 
-The plugin uses a local HTTP bridge by default. Since v0.4.0 you can also connect directly
-to `agy acp` with the native provider. For other OpenAI-compatible clients, use the
+Starting with v0.5.0, the OpenCode plugin connects directly to `agy acp` by default.
+For other OpenAI-compatible clients, use the
 [standalone HTTP bridge](#install-the-standalone-bridge) (Linux, Windows, macOS; `amd64`/`arm64`).
 
 ## Quick start with OpenCode
 
-The plugin additionally requires OpenCode V2, Git on `PATH` and GitHub access for the `github:` URL.
+Use OpenCode V2 with Git and Node.js 18+ on `PATH`. Installation requires GitHub access.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode"
 ```
 
-Select **Antigravity** in OpenCode to use the HTTP bridge. See
-[project-only installation](docs/configuration.md#project-only-plugin) and
-[optional HTTP turn handling](docs/configuration.md#opencode-turn-handling-opt-in).
-
-### Native provider (preview)
-
-For direct ACP over stdio, put this entry in `plugins` in `opencode.json` **instead of**
-the plugin string above. You need Node.js 18+ on `PATH` for the tool relay.
-
-```json
-{
-  "plugins": [
-    {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
-      "options": { "native": true }
-    }
-  ]
-}
-```
-
-Reload OpenCode and select **Antigravity Native**, or try:
+Select **Antigravity Native** in OpenCode, or try:
 
 ```sh
 opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Reply with OK"
 ```
 
-Native mode needs no Go binary, HTTP port or bridge token. The context meter uses the latest
-ACP window size in use, even when a turn makes several tool calls. See
-[session reuse, limits and switching back to HTTP](docs/configuration.md#native-opencode-provider-preview).
+Native mode needs no Go binary, HTTP port or bridge token. See
+[project-only installation](docs/configuration.md#project-only-plugin) and
+[session reuse, compaction and optional read deduplication](docs/configuration.md#native-opencode-provider).
+
+### Upgrading from v0.4
+
+Change `^0.4.0` to `^0.5.0` in the existing plugin entry. To switch to Native,
+select `antigravity-native/…` in your models and agents. To keep **Antigravity**
+and existing `antigravity/…` model IDs over HTTP, use this entry in `opencode.json`:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
+      "options": { "native": false }
+    }
+  ]
+}
+```
+
+Keep any custom HTTP settings. See the [migration guide](docs/configuration.md#upgrading-from-v04)
+for legacy options, manual providers and rollback.
 
 ## Install the standalone bridge
 
@@ -65,7 +65,7 @@ See [binary paths and names](docs/configuration.md#go-install-and-prebuilt-binar
 
 ## Standalone quick start
 
-Start the standalone bridge on port 8789, the port OpenCode looks for when reusing a bridge:
+Start the standalone bridge on port 8789, which the OpenCode plugin checks in HTTP mode:
 
 ```sh
 AGY_PROXY_PORT=8789 agy-acp-bridge
@@ -101,11 +101,9 @@ To compact earlier and keep compactions short, add this to `opencode.json`:
 
 - `buffer: 750000` compacts 1M-window models at about 250K tokens. Models whose window is 750K or
   smaller ignore it and keep OpenCode's default.
-- `background: false` writes the summary when compaction is due. With the HTTP bridge, a summary
-  written in the background still waits for the running turn in the same agy session, and
-  everything that happened after it started is kept beside it, so each compaction reloaded
-  60–190K tokens into a new agy session in our measurements. Without background summaries,
-  OpenCode keeps about 15K recent tokens.
+- `background: false` writes the summary when compaction is due and keeps about 15K recent
+  tokens. Background summaries also keep everything that happened after the summary started.
+  In our HTTP tests this reloaded 60–190K tokens into a new agy session.
 
 Both settings apply to every model in OpenCode. See OpenCode's
 [compaction settings](https://opencode.ai/docs/compaction/).

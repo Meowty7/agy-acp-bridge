@@ -1,7 +1,7 @@
 # Configuration
 
-For OpenCode, choose the [default HTTP plugin](#project-only-plugin) or the
-[native ACP provider](#native-opencode-provider-preview). The environment tables below
+The OpenCode plugin defaults to the [native ACP provider](#native-opencode-provider).
+See [upgrading from v0.4](#upgrading-from-v04) to keep HTTP. The environment tables below
 describe the HTTP server and its launcher. The native provider has its own plugin options.
 The `AGY_PROXY_` prefix comes from the project's earlier name and keeps existing setups working.
 
@@ -62,9 +62,9 @@ With the plugin, set `AGY_PROXY_TOON_TOOLS=lookup_records` in the environment of
 
 ## Install and run
 
-### Native OpenCode provider (preview)
+### Native OpenCode provider
 
-Available since v0.4.0. Use OpenCode V2 (tested on 2.5.1) with Git, Node.js 18+ and the
+Native ACP is the default in v0.5.0. Use OpenCode V2 with Git, Node.js 18+ and the
 authenticated `agy` CLI on `PATH`. Merge this entry into `plugins` in your project or
 user `opencode.json`. Replace any previous entry for this plugin rather than adding it twice.
 
@@ -72,7 +72,7 @@ user `opencode.json`. Replace any previous entry for this plugin rather than add
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
       "options": { "native": true }
     }
   ]
@@ -98,7 +98,7 @@ model, instructions and tools match. The idle timer resets after each completed 
 and defaults to ten minutes. After expiry, a restart or a history change, the plugin
 loads the history supplied by OpenCode.
 
-In this checkout, set `"options": { "native": true, "nativeIdleMinutes": 30 }` to keep
+Set `"options": { "native": true, "nativeIdleMinutes": 30 }` to keep
 the process available for half an hour. Use a whole number from 1 to 60. A longer
 timeout keeps more processes in memory. Reordering tools or JSON schema keys preserves
 the session. Changes to tool names, descriptions or schema values start a new session
@@ -108,7 +108,7 @@ Title, generation and compaction requests run separately without tools. Parallel
 are handed to OpenCode one at a time. HTTP bridge settings for session files, tool-result
 folding and TOON do not apply.
 
-**Repeated reads (checkout only).** Set `nativeCompactReads` to `true` in the native
+**Repeated reads in summaries.** Set `nativeCompactReads` to `true` in the native
 plugin's `options` to suggest targeted reads and shorten repeated file output in
 OpenCode summaries. During each compaction the plugin compares numbered `read` results
 by path, line number and exact text. It replaces an unchanged range with a reference
@@ -117,7 +117,7 @@ errors and media stay in the summary input. Each summary starts with an empty in
 OpenCode still runs every requested tool and retains its full result. The option is
 off by default.
 
-**Live reads (checkout only).** `nativeReadDedup` controls what the primary model
+**Live reads.** `nativeReadDedup` controls what the primary model
 receives after OpenCode has executed and validated a `read`. It is independent of
 `nativeCompactReads`. For an initial measurement, use these plugin options:
 
@@ -154,8 +154,13 @@ message text. Remove the option to disable logging.
 With live reads enabled, metrics also include `liveReads` and `liveBytes` for
 eligible results, `wouldSaveBytes` for the simulated reduction and `liveSavedBytes`
 for the bytes actually removed. In `observe`, `liveSavedBytes` stays at zero.
-Completed primary turns also write this aggregate line to
+The plugin also writes primary read metrics to
 `$XDG_CACHE_HOME/agy-acp-bridge/native/read-metrics.log` (default cache: `~/.cache`).
+It saves partial counts before a matching native summary (`segment=compaction`),
+when a tool is deferred (`segment=deferred`) or when an unfinished session closes
+(`segment=closed`). A continuing turn reports only the additional counts. Sum
+`liveSavedBytes` and divide by the sum of `liveBytes` for the actual reduction.
+One turn can produce several lines. A tool awaiting its result has no read bytes yet.
 The log starts over at 64 KiB. Byte counts exclude protocol overhead and do not
 measure billed tokens.
 
@@ -184,7 +189,7 @@ providers. Remove the override to use each conversation's model for summaries ag
 steps do not invalidate a matching result. The plugin still checks the model, conversation
 history, call ID, tool name and arguments.
 
-In this checkout, when a tool takes longer than 150 seconds, the plugin stops the ACP
+When a tool takes longer than 150 seconds, the plugin stops the ACP
 prompt before the three-minute MCP deadline. OpenCode keeps running the tool. The plugin
 waits up to another 30 minutes and sends the matching result in a new prompt in the same
 ACP session, without resubmitting the original task. Interrupting the turn discards the
@@ -202,10 +207,47 @@ The provider keeps those turn totals in `usage.raw`; OpenCode 2.5.1 does not dis
 as a separate counter. Without a fresh measurement, the plugin uses final usage only for
 a single-step turn. Upgrading does not rewrite measurements saved in older sessions.
 
-For rollback, select your existing manual HTTP provider, or restore your previous plugin
-entry and reload OpenCode. The plugin defaults to HTTP when `native` is omitted. With a
-manual HTTP provider, keep its configuration and use a distinct native `providerID`
-(default `antigravity-native`).
+### Upgrading from v0.4
+
+The `^0.4.0` range stays on v0.4.x. Finish active turns and save the existing plugin
+entry before changing the range to `^0.5.0`. Update the entry in place.
+
+| Plugin options | Provider in v0.5 |
+| --- | --- |
+| Bare package string or no transport options | `antigravity-native` (direct ACP) |
+| `"native": true` | `antigravity-native`, even with old HTTP options |
+| `"native": false` | `antigravity` (HTTP) |
+| `port`, `tokenFile`, `turnHandling` or `hooksOnly` present, `native` omitted | HTTP compatibility, even for `false` flags |
+
+`providerID` changes the name independently of the transport. For custom HTTP IDs,
+set `"native": false` explicitly. `hooksOnly: true` on HTTP skips provider registration.
+Manual `providers` entries and the standalone server keep their existing settings.
+
+For Native, replace `antigravity/` with `antigravity-native/` in model references
+and agents that should switch. Keep the model name and variant. With a manual HTTP
+provider, use distinct provider IDs to keep both available.
+
+To keep the previous HTTP model IDs and have the plugin manage the bridge:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
+      "options": { "native": false }
+    }
+  ]
+}
+```
+
+Select **Antigravity** for HTTP. To roll back the plugin version, restore the saved
+v0.4 entry and its model references. Reload OpenCode after switching versions.
+
+**Network namespaces on Linux.** The HTTP tool relay launched by `agy` must reach
+the bridge on loopback. A wrapper that moves only `agy` into a VPN network namespace
+can leave text replies working while tools are unavailable. Use Native for direct
+stdio and a local Unix socket, or run the HTTP bridge and relay in the same network
+namespace. Keep the listener on loopback.
 
 ### Project-only plugin
 
@@ -214,7 +256,7 @@ that project's `opencode.json`:
 
 ```json
 {
-  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"]
+  "plugins": ["github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode"]
 }
 ```
 
@@ -272,8 +314,8 @@ Set `turnHandling` on the plugin entry in `opencode.json`. For an existing manua
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
-      "options": { "providerID": "antigravity", "turnHandling": true, "hooksOnly": true }
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
+      "options": { "native": false, "providerID": "antigravity", "turnHandling": true, "hooksOnly": true }
     }
   ]
 }
@@ -285,8 +327,8 @@ Use it for manual providers because they may not be visible during plugin setup.
 Upgrade the running bridge before enabling the hooks. Remove the plugin entry to
 revert a manual setup.
 
-If the plugin manages your bridge, add only `"turnHandling": true` to its existing
-options. Remove that option to restore the default behavior.
+For a plugin-managed HTTP bridge, keep `"native": false` and add `"turnHandling": true`.
+Remove `turnHandling` to disable the hooks.
 
 The plugin sends two headers on `/v1/chat/completions`:
 
@@ -354,8 +396,9 @@ Use a free plugin port to start this binary instead of reusing a bridge. For exa
 {
   "plugins": [
     {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
       "options": {
+        "native": false,
         "port": 8791,
         "providerID": "antigravity-lean-test"
       }

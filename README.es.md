@@ -10,49 +10,48 @@
 `agy-acp-bridge` conecta OpenCode con la CLI oficial de Antigravity. Inicia sesión con `agy`
 y comprueba que esté en el `PATH`. OpenCode ejecuta las herramientas con sus propios permisos.
 
-El plugin usa un puente HTTP local por defecto. Desde la versión v0.4.0 también puedes
-conectarte directamente a `agy acp` con el proveedor nativo. Para otros clientes compatibles
+Desde la v0.5.0, el plugin de OpenCode se conecta directamente a `agy acp` por defecto.
+Para otros clientes compatibles
 con OpenAI, usa el [puente HTTP independiente](#instalar-el-puente-independiente)
 (Linux, Windows y macOS; `amd64`/`arm64`).
 
 ## Inicio rápido con OpenCode
 
-El plugin requiere además OpenCode V2, Git en el `PATH` y acceso a GitHub para la URL `github:`.
+Usa OpenCode V2 con Git y Node.js 18 o posterior en el `PATH`. La instalación requiere acceso a GitHub.
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode"
 ```
 
-Selecciona **Antigravity** en OpenCode para usar el puente HTTP. Consulta la
-[instalación por proyecto](docs/configuration.md#project-only-plugin) y la
-[gestión opcional de turnos por HTTP](docs/configuration.md#opencode-turn-handling-opt-in).
-
-### Proveedor nativo (vista previa)
-
-Para usar ACP directamente por entrada y salida estándar, añade esta entrada en `plugins`
-de `opencode.json` **en lugar de** la cadena del ejemplo anterior. El enlace con las
-herramientas requiere Node.js 18 o posterior en el `PATH`.
-
-```json
-{
-  "plugins": [
-    {
-      "package": "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode",
-      "options": { "native": true }
-    }
-  ]
-}
-```
-
-Recarga OpenCode y selecciona **Antigravity Native** o prueba:
+Selecciona **Antigravity Native** en OpenCode o prueba:
 
 ```sh
 opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Responde solo OK"
 ```
 
-El modo nativo funciona sin binario de Go, puerto HTTP ni token del puente. El indicador de
-contexto muestra la última ocupación que comunica ACP, incluso si el turno usa varias herramientas.
-Consulta [cómo se reutilizan las sesiones, los límites y cómo volver a HTTP](docs/configuration.md#native-opencode-provider-preview).
+El modo nativo funciona sin binario de Go, puerto HTTP ni token del puente. Consulta la
+[instalación por proyecto](docs/configuration.md#project-only-plugin) y los
+[ajustes de sesión, compactación y deduplicación opcional de lecturas](docs/configuration.md#native-opencode-provider).
+
+### Actualizar desde la v0.4
+
+Cambia `^0.4.0` por `^0.5.0` en la entrada actual del plugin. Para pasar al modo nativo,
+selecciona `antigravity-native/…` en los modelos y agentes. Para conservar **Antigravity**
+y los identificadores `antigravity/…` por HTTP, usa esta entrada en `opencode.json`:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode",
+      "options": { "native": false }
+    }
+  ]
+}
+```
+
+Conserva tus ajustes HTTP. La [guía de migración](docs/configuration.md#upgrading-from-v04)
+explica las opciones anteriores, los proveedores manuales y cómo volver a la v0.4.
 
 ## Instalar el puente independiente
 
@@ -67,7 +66,7 @@ La instalación del tarball con npm/pnpm/Bun está en [opencode/README.md](openc
 
 ## Inicio rápido del puente independiente
 
-Inicia el puente independiente en el puerto 8789, el que OpenCode consulta para reutilizar un puente:
+Inicia el puente independiente en el puerto 8789, que el plugin de OpenCode consulta en modo HTTP:
 
 ```sh
 AGY_PROXY_PORT=8789 agy-acp-bridge
@@ -105,11 +104,10 @@ leer todo el contexto. Para compactar antes y que cada compactación sea corta, 
 
 - `buffer: 750000` compacta los modelos con ventana de 1M hacia los 250K tokens. Los modelos con
   una ventana de 750K o menos lo ignoran y mantienen el valor por defecto de OpenCode.
-- `background: false` escribe el resumen cuando toca compactar. Con el puente HTTP, un resumen escrito
-  en segundo plano espera igualmente al turno en curso en la misma sesión de agy, y todo lo que pasa
-  después de empezarlo se conserva junto a él, así que en nuestras mediciones cada compactación
-  recargaba 60–190K tokens en una sesión nueva de agy. Sin resúmenes en segundo plano, OpenCode
-  conserva unos 15K tokens recientes.
+- `background: false` escribe el resumen cuando toca compactar y conserva unos 15K tokens
+  recientes. Los resúmenes en segundo plano también conservan lo que ocurre desde que se
+  empieza a resumir. En nuestras pruebas por HTTP esto recargó entre 60K y 190K tokens en
+  una sesión nueva de agy.
 
 Los dos ajustes se aplican a todos los modelos de OpenCode. Consulta la
 [configuración de compactación](https://opencode.ai/docs/compaction/) de OpenCode.

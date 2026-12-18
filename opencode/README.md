@@ -5,15 +5,16 @@ on Linux, Windows and macOS. Both require the official `agy` CLI on `PATH`, alre
 
 ## OpenCode plugin
 
-With Git on `PATH`, install the HTTP plugin without a package manager:
+Install with Git and Node.js 18+ on `PATH`:
 
 ```sh
-opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.4.0::path:opencode"
+opencode plugin add "github:Meowty7/agy-acp-bridge#semver:^0.5.0::path:opencode"
 ```
 
-For direct `agy acp` over stdio, use the
-[native provider configuration](https://github.com/Meowty7/agy-acp-bridge/blob/v0.4.0/docs/configuration.md#native-opencode-provider-preview)
-instead. It requires Node.js 18+ for tool calls and skips the HTTP binary download.
+Select **Antigravity Native** (`antigravity-native`). The plugin connects directly
+to `agy acp` over stdio by default. To keep **Antigravity** (`antigravity`) and
+the local HTTP bridge, set `"native": false` in the plugin options.
+See [upgrading from v0.4](https://github.com/Meowty7/agy-acp-bridge/blob/v0.5.0/docs/configuration.md#upgrading-from-v04).
 
 ## Standalone HTTP launcher
 
@@ -24,9 +25,9 @@ the same version on first run, checks it against the release's `SHA256SUMS`, cac
 `XDG_CACHE_HOME` is unset), and then runs it with your arguments.
 
 ```sh
-npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.4.0/meowty7-agy-acp-bridge-0.4.0.tgz
-pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.4.0/meowty7-agy-acp-bridge-0.4.0.tgz
-bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.4.0/meowty7-agy-acp-bridge-0.4.0.tgz
+npm  install -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.5.0/meowty7-agy-acp-bridge-0.5.0.tgz
+pnpm add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.5.0/meowty7-agy-acp-bridge-0.5.0.tgz
+bun  add     -g https://github.com/Meowty7/agy-acp-bridge/releases/download/v0.5.0/meowty7-agy-acp-bridge-0.5.0.tgz
 ```
 
 Run `agy-acp-bridge opencode-config` to print the manual OpenCode V2 HTTP provider block.

@@ -2,7 +2,7 @@
 
 ## Native OpenCode provider
 
-With [`native: true`](configuration.md#native-opencode-provider-preview), the plugin implements
+The [default native provider](configuration.md#native-opencode-provider) implements
 `LanguageModelV3` and talks to the official `agy acp` process over stdio. Each active
 conversation owns a process. OpenCode's system instructions go in
 `_meta.antigravity.systemPrompt.append` when the ACP session opens.
