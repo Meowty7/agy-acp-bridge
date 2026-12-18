@@ -79,8 +79,40 @@ function fakeBridgeFetch(token) {
   };
 }
 
-test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", async () => {
-  const fake = fakeCtx({ options: { native: true } });
+test("a bare plugin entry defaults to native ACP without HTTP discovery", async () => {
+  const fake = fakeCtx({ providers: [{ id: "antigravity" }] });
+  const hooks = [];
+  fake.ctx.aisdk = { hook: (name) => hooks.push(name) };
+  const { cleanup, fetchCalls } = await runSetup(fake);
+  assert.equal(fake.listCalls(), 0);
+  assert.deepEqual(fetchCalls, []);
+  assert.equal(fake.adds[0].info.id, "antigravity-native");
+  assert.deepEqual(hooks, ["sdk"]);
+  await cleanup();
+});
+
+test("explicit HTTP and legacy HTTP options retain the antigravity provider", async () => {
+  for (const options of [{ native: false }, { port: 8799 }, { tokenFile: "unused" }, { turnHandling: true },
+    { hooksOnly: true }, { turnHandling: false }]) {
+    const fake = fakeCtx({ options, providers: [{ id: "antigravity" }] });
+    const { fetchCalls } = await runSetup(fake);
+    assert.equal(fake.listCalls(), options.hooksOnly ? 0 : 1);
+    assert.equal(fake.transformCalls(), 0);
+    assert.equal(fake.hooks.length, options.turnHandling ? 2 : 0);
+    assert.deepEqual(fetchCalls, []);
+  }
+});
+
+test("native rejects malformed transport options before starting a bridge", async () => {
+  for (const native of [null, "false", 1]) {
+    const fake = fakeCtx({ options: { native }, providers: [{ id: "antigravity" }] });
+    await assert.rejects(runSetup(fake), /native must be a boolean/);
+    assert.equal(fake.listCalls(), 0);
+  }
+});
+
+test("explicit native mode overrides legacy HTTP options without probing HTTP", async () => {
+  const fake = fakeCtx({ options: { native: true, port: 8799, turnHandling: true } });
   const sdkHooks = [];
   fake.ctx.aisdk = { hook: (name, handler, opts) => sdkHooks.push({ name, handler, opts }) };
   const { cleanup, fetchCalls } = await runSetup(fake);

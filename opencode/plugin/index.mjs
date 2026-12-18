@@ -155,7 +155,12 @@ export default Plugin.define({
   id: "agy-acp-bridge",
   async setup(ctx) {
     const opts = ctx.options ?? {};
-    const native = opts.native === true;
+    if (opts.native !== undefined && typeof opts.native !== "boolean") {
+      throw new Error("agy-acp-bridge: native must be a boolean");
+    }
+    // Preserve HTTP-specific configurations from releases before the default changed.
+    const httpOptions = ["port", "tokenFile", "turnHandling", "hooksOnly"].some((k) => opts[k] !== undefined);
+    const native = opts.native ?? !httpOptions;
     const providerKey = typeof opts.providerID === "string" && opts.providerID ? opts.providerID
       : native ? "antigravity-native" : "antigravity";
     const providerID = Provider.ID.make(providerKey);
