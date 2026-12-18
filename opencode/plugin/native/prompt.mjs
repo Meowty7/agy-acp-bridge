@@ -54,13 +54,14 @@ export function toolResult(messages, index, call, previous) {
   return { content, isError: /^(error-|execution-denied)/.test(part.output.type) };
 }
 
-export function request(modelId, options, compactReads = false) {
+export function request(modelId, options, config = {}) {
   const headers = new Headers(options.headers);
   const effort = headers.get("x-agy-effort");
   if (/^(low|medium|high|xhigh)$/.test(effort)) {
     modelId = modelId.replace(/-(low|medium|high|xhigh)$/, `-${effort}`);
   }
   const kind = headers.get("x-agy-request-kind") ?? "primary";
+  if (kind === "compaction" && config.nativeCompactionModel) modelId = config.nativeCompactionModel;
   const key = kind === "primary" && (headers.get("x-agy-session-id") || headers.get("x-opencode-session-id"));
   let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
@@ -68,7 +69,7 @@ export function request(modelId, options, compactReads = false) {
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
     .map(({ name, description = "", inputSchema }) => ({ name, description, inputSchema }));
-  if (compactReads && tools.some((t) => t.name === "read")) {
+  if (config.nativeCompactReads === true && tools.some((t) => t.name === "read")) {
     system += "\n\nUse targeted reads. Avoid overlapping ranges already in context unless the file may have changed or verification is needed.";
     if (tools.some((t) => t.name === "grep")) {
       system += " Use grep to locate relevant lines first. Its regex syntax excludes look-around and backreferences.";

@@ -186,10 +186,16 @@ export default Plugin.define({
     }
     if (native) {
       const pkg = "@meowty7/agy-acp-bridge";
+      const { nativeCompactionModel } = opts;
+      if (nativeCompactionModel !== undefined && !MODELS.some((m) => m.effort
+        ? m.effort.some((effort) => `${m.id}-${effort}` === nativeCompactionModel)
+        : m.id === nativeCompactionModel)) {
+        throw new Error("agy-acp-bridge: nativeCompactionModel must be a supported ACP model ID");
+      }
       // OpenCode 2.5.1 caches SDKs and models across plugin reloads, even after cleanup.
       const sdkInstance = crypto.randomUUID();
       const sdk = createNative({
-        provider: providerKey, nativeIdleMinutes: opts.nativeIdleMinutes,
+        provider: providerKey, nativeIdleMinutes: opts.nativeIdleMinutes, nativeCompactionModel,
         nativeCompactReads: opts.nativeCompactReads === true, nativeMetrics: opts.nativeMetrics === true,
       });
       await ctx.aisdk.hook("sdk", (event) => {

@@ -125,8 +125,15 @@ ranges kept verbatim. `savedBytes` counts the actual reduction before ACP chunki
 Both counters are zero for other requests. The log omits paths, identifiers and
 message text. Remove the option to disable logging.
 
-OpenCode can use a separate summary model. For example, add this at the top level of a
-project's `opencode.json` to use Hydrogen Low for summaries in that project:
+For a separate summary model limited to this native provider, set
+`"nativeCompactionModel": "gemini-4-hydrogen-low"` in its plugin `options`.
+Use the full ACP model ID, including the effort suffix for models with variants.
+The plugin selects it only for explicit compaction requests. OpenCode can still
+display the original model in the summary metadata. Remove the option to follow
+OpenCode's choice again.
+
+For a project-wide override, OpenCode also supports this top-level setting in
+`opencode.json`:
 
 ```json
 {

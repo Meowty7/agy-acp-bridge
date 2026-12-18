@@ -355,7 +355,7 @@ export function createNative(config = {}) {
         doGenerate(options) { return generate(this, options); },
         async doStream(options) {
           if (disposed || options.abortSignal?.aborted) throw aborted();
-          const input = request(modelId, options, config.nativeCompactReads === true);
+          const input = request(modelId, options, config);
           const { session, messages, result } = acquire(input);
           let step;
           return { stream: new ReadableStream({

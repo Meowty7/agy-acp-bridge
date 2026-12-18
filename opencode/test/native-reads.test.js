@@ -91,11 +91,23 @@ test("opt-in read guidance follows the available tools on primary requests only"
   const options = { prompt: [{ role: "system", content: "keep" }], headers: { "x-agy-session-id": "local" },
     tools: [{ type: "function", name: "read" }] };
   assert.equal(request("model", options).system, "keep");
-  const guided = request("model", options, true);
+  const config = { nativeCompactReads: true };
+  const guided = request("model", options, config);
   assert.match(guided.system, /^keep[\s\S]*overlap/);
   assert.doesNotMatch(guided.system, /grep/);
   options.tools.push({ type: "function", name: "grep" });
-  assert.match(request("model", options, true).system, /look-around/);
+  assert.match(request("model", options, config).system, /look-around/);
   options.headers["x-agy-request-kind"] = "compaction";
-  assert.equal(request("model", options, true).system, "keep");
+  assert.equal(request("model", options, config).system, "keep");
+});
+
+test("the native summary model overrides the primary effort only for explicit compaction", async () => {
+  const { request } = await native;
+  const config = { nativeCompactionModel: "gemini-4-hydrogen-low" };
+  for (const kind of ["primary", "title", "generate", "compaction"]) {
+    const options = { prompt: [], headers: { "x-agy-effort": "high", "x-agy-request-kind": kind } };
+    assert.equal(request("gemini-4-neon-medium", options).modelId, "gemini-4-neon-high");
+    assert.equal(request("gemini-4-neon-medium", options, config).modelId,
+      kind === "compaction" ? config.nativeCompactionModel : "gemini-4-neon-high");
+  }
 });

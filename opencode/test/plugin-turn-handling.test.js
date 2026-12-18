@@ -103,6 +103,17 @@ test("opt-in native plugin registers a scoped V3 SDK without probing HTTP", asyn
   await cleanup();
 });
 
+test("native compaction accepts only catalog ACP model IDs", async () => {
+  for (const nativeCompactionModel of ["gemini-4-hydrogen-low", "unknown", "gemini-4-neon", null]) {
+    const fake = fakeCtx({ options: { native: true, nativeCompactionModel } });
+    fake.ctx.aisdk = { hook() {} };
+    if (nativeCompactionModel === "gemini-4-hydrogen-low") {
+      const { cleanup } = await runSetup(fake);
+      await cleanup();
+    } else await assert.rejects(runSetup(fake), /nativeCompactionModel/);
+  }
+});
+
 test("native idle timeout accepts only whole minutes from 1 through 60", async () => {
   for (const nativeIdleMinutes of [0, -1, 1.5, 61, "30", null]) {
     const fake = fakeCtx({ options: { native: true, nativeIdleMinutes } });
