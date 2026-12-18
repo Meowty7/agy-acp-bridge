@@ -12,6 +12,23 @@ const SERVER_VERSION = "1.0.0";
 
 const relayPath = fileURLToPath(new URL("./relay.mjs", import.meta.url));
 
+// OpenCode can be an embedded Bun executable, and agy wrappers can reset PATH.
+function relayCommand() {
+  const name = process.platform === "win32" ? "node.exe" : "node";
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const candidate = path.join(dir, name);
+    try {
+      if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Skip inaccessible entries, as an executable lookup would.
+    }
+  }
+  return "node"; // Some wrappers supply their own Node installation.
+}
+
 function endpointFor(directory, name) {
   if (process.platform === "win32") return "\\\\.\\pipe\\" + name;
   return path.join(directory, "mcp.sock");
@@ -199,7 +216,7 @@ export async function openMcp({ directory, tools, onCall, onDisconnect }) {
   return {
     server: {
       name,
-      command: "node",
+      command: relayCommand(),
       args: [relayPath],
       env: [
         { name: SOCKET_ENV, value: endpoint },

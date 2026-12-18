@@ -40,8 +40,10 @@ function capabilityValue(server) {
 }
 
 // A live relay driven exactly as agy drives it: `command` + `args` + `env` from the entry.
-function relayClient(server) {
-  const child = spawn(server.command, server.args, { stdio: ["pipe", "pipe", "pipe"], env: envObject(server.env) });
+function relayClient(server, env = {}) {
+  const child = spawn(server.command, server.args, {
+    stdio: ["pipe", "pipe", "pipe"], env: { ...envObject(server.env), ...env },
+  });
   const responses = new Map();
   const waiters = new Map();
   let nextId = 0;
@@ -99,7 +101,7 @@ test("returns a private ACP mcpServers entry for a node relay", async () => {
   const { directory, server, close } = await opened([]);
   try {
     assert.match(server.name, /^agynative[a-z0-9]{12}$/);
-    assert.equal(server.command, "node", "the host is embedded Bun, so the relay must be plain node");
+    assert.match(path.basename(server.command), /^node(?:\.exe)?$/i);
     assert.equal(server.args.length, 1);
     assert.ok(path.isAbsolute(server.args[0]), "relay path must be absolute");
     assert.equal(path.basename(server.args[0]), "relay.mjs");
@@ -134,6 +136,23 @@ test("initialize echoes the protocol version and advertises tools", async () => 
     client.kill();
     close();
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the relay advertises OpenCode tools when an agy wrapper clears PATH", async (t) => {
+  const tools = ["read", "grep"].map((name) => ({ name, inputSchema: { type: "object" } }));
+  const { directory, server, close } = await opened(tools);
+  t.after(() => {
+    close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  assert.ok(path.isAbsolute(server.command), "resolve Node before entering the wrapper");
+  const client = relayClient(server, { PATH: directory });
+  try {
+    await client.call("initialize", { protocolVersion: "2025-11-25" });
+    assert.deepEqual((await client.call("tools/list", {})).result.tools, tools);
+  } finally {
+    client.kill();
   }
 });
 
