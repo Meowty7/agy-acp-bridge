@@ -6,7 +6,7 @@ import (
 )
 
 func TestACPStructuredErrorAfterPartialAnswer(t *testing.T) {
-	for mode, code := range map[string]int{"lateauth": 401, "inlineauth": 403} {
+	for mode, code := range map[string]int{"lateauth": 401, "inlineauth": 403, "latequota": 429} {
 		t.Run(mode, func(t *testing.T) {
 			e := startACP(t)
 			raw := postH(e, "k", body("["+um("MODE:"+mode)+"]", ""), "X-Agy-Structured-Errors", "1")
@@ -17,7 +17,12 @@ func TestACPStructuredErrorAfterPartialAnswer(t *testing.T) {
 			if got := errInt(sseError(t, raw), "code"); got != code {
 				t.Fatalf("got %d; want %d", got, code)
 			}
-			e.waitLog("EV cancel fake-1")
+			if strings.Contains(raw, "SECRET_PLAN_DETAIL") {
+				t.Error("agy's quota text reached the client")
+			}
+			if code != 429 { // agy ends the prompt itself when the quota is gone
+				e.waitLog("EV cancel fake-1")
+			}
 		})
 	}
 }

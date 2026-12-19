@@ -642,6 +642,12 @@ func (f *fakeAgyT) prompt(id any, s *fSess, text string) {
 		f.text(s.id, "answer")
 	case "apionce":
 		f.text(s.id, "\n⚠ INVALID_ARGUMENT (code 400): bad schema")
+	case "quota":
+		f.text(s.id, "\n⚠ Individual quota")
+		f.text(s.id, " reached. SECRET_PLAN_DETAIL. Resets in 3h42m48s.\n")
+	case "latequota":
+		f.text(s.id, "partial answer")
+		f.text(s.id, "\n⚠ Individual quota reached. SECRET_PLAN_DETAIL. Resets in 3h42m48s.\n")
 	case "apiauth":
 		f.text(s.id, "\n⚠ UNAUTHENTICATED (code 401): SECRET_401_DETAIL")
 	case "apiforbidden":

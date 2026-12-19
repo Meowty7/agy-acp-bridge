@@ -83,6 +83,13 @@ async function handle({ method, id, params }) {
       text("401): PRIVATE_DETAIL");
       return;
     }
+    if (input.includes("QUOTA_TEST")) {
+      text("partial answer");
+      text("\n⚠ Individual quota");
+      text(" reached. PRIVATE_DETAIL to increase your limits. Resets in 3h42m48s.\n");
+      reply(id, { stopReason: "end_turn" });
+      return;
+    }
     if (input.includes("FAIL_TEST")) {
       out({ id, error: { code: -32000, message: "PRIVATE_DETAIL" } });
       return;

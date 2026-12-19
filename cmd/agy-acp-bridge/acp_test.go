@@ -834,6 +834,13 @@ func TestACPAPIErrorTextFailsFastAndStaysOutOfTheContent(t *testing.T) {
 			t.Errorf("%q", r.text)
 		}
 	})
+	t.Run("an exhausted quota is an error, not an answer", func(t *testing.T) {
+		e := startACP(t)
+		r := parseReply(t, e.post("k", body("["+um("MODE:quota")+"]", "")))
+		if r.text != "[agy error: API error 429 RESOURCE_EXHAUSTED: Individual quota reached. Resets in 3h42m48s.]" {
+			t.Errorf("%q", r.text)
+		}
+	})
 	t.Run("text that only starts like an error is passed on whole", func(t *testing.T) {
 		e := startACP(t)
 		r := parseReply(t, e.post("k", body("["+um("MODE:warn")+"]", "")))

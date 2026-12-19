@@ -289,6 +289,13 @@ for (const [mode, code] of [["DENY", 403], ["LATE", 401], ["MULTILINE", 400], ["
     assert.equal(events().filter((e) => e === "prompt").length, 1);
   });
 }
+test("an exhausted quota fails the turn and reports when it resets", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  await assert.rejects(stream(model, request([user("QUOTA_TEST")])),
+    { message: "AGY_BRIDGE: 429 Individual quota reached. Resets in 3h42m48s." });
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+});
+
 test("native recovery hides intermediate warnings and preserves images", async (t) => {
   const { model, events } = await fixture(t);
   const msg = user("RECOVER_TEST");

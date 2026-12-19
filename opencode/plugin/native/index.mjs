@@ -22,6 +22,11 @@ class Warnings {
       const line = end < 0 ? this.buffer : this.buffer.slice(0, end + 1);
       const warning = /^\s*⚠ (?:API error \(attempt \d+\): )?[A-Z][A-Z_]+ \(code (\d{3})\)/.exec(line);
       const code = Number(warning?.[1]);
+      // An exhausted plan quota has no status code, and agy ends the turn normally after it.
+      const quota = /^\s*⚠ Individual quota reached\.(?:.*\bResets in ((?:\d+[dhms])+))?/.exec(line);
+      if (quota && (final || end >= 0)) {
+        throw new BridgeError(429, "Individual quota reached." + (quota[1] ? ` Resets in ${quota[1]}.` : ""));
+      }
       if (code === 401 || code === 403 || (code && this.count >= 2)) throw new BridgeError(code);
       if (!final && end < 0 && /^\s*(⚠|$)/.test(line)) break;
       this.buffer = this.buffer.slice(line.length);

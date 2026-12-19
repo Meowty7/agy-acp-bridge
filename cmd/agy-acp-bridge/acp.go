@@ -607,6 +607,22 @@ const acpErrAttempts = 3
 
 var apiErrRE = regexp.MustCompile(`^\s*⚠ (?:API error \(attempt (\d+)\): )?([A-Z][A-Z_]+) \(code (\d+)\)(?:: (.*))?$`)
 
+// agy reports an exhausted plan quota without a status code.
+var quotaErrRE = regexp.MustCompile(`^\s*⚠ Individual quota reached\.(?:.*\bResets in ((?:\d+[dhms])+))?`)
+
+// matchAPIErr returns apiErrRE's groups for an API error line, or nil. A quota line gets
+// the equivalent groups, keeping only the reset time from agy's text.
+func matchAPIErr(line string) []string {
+	if m := quotaErrRE.FindStringSubmatch(line); m != nil {
+		msg := "Individual quota reached."
+		if m[1] != "" {
+			msg += " Resets in " + m[1] + "."
+		}
+		return []string{line, "", "RESOURCE_EXHAUSTED", "429", msg}
+	}
+	return apiErrRE.FindStringSubmatch(line)
+}
+
 // apiErrScan is what one held buffer says about agy's API error lines.
 type apiErrScan struct {
 	n        int
@@ -625,7 +641,7 @@ func apiErrors(held string, final bool) apiErrScan {
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
-		if m := apiErrRE.FindStringSubmatch(l); m != nil {
+		if m := matchAPIErr(l); m != nil {
 			s.n, s.last = s.n+1, m
 			if c := apiErrCode(m); c == 401 || c == 403 {
 				s.authLast, s.authCode = m, c
@@ -761,7 +777,7 @@ func (r *run) acpRelease() {
 	for {
 		t := strings.TrimLeft(rest, " \t\r\n")
 		i := strings.Index(t, "\n")
-		if i < 0 || !apiErrRE.MatchString(t[:i]) {
+		if i < 0 || matchAPIErr(t[:i]) == nil {
 			break
 		}
 		rest, dropped = t[i+1:], dropped+1
