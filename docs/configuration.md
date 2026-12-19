@@ -135,6 +135,12 @@ receives after OpenCode has executed and validated a `read`. It is independent o
 | `observe` | Send the original result and calculate how many bytes adaptive mode would save. |
 | `adaptive` | Replace repeated ranges with a shorter reference. Keep new lines, edits and one line on either side of edits. Ask for the same range again to receive it in full. |
 
+`adaptive` can cost more than it saves. In 13 recorded sessions, the model requested
+70% of the shortened ranges again, and about two thirds of the bytes removed were sent
+anyway. Each extra read can also add a model step that resends the context. Keep it
+`off` unless your own sessions show a net saving. `liveSavedBytes` does not subtract
+those repeated reads.
+
 The plugin compares fingerprints of the path, line number and current line text.
 Every read still runs. OpenCode keeps the complete result for display and history.
 Only successful, numbered text reads up to 64 KiB qualify. Errors, images, other
