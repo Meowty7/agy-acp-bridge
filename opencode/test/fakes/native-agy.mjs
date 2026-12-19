@@ -113,6 +113,8 @@ async function handle({ method, id, params }) {
         if (i === 1 && input.includes("DROP_OCCUPANCY")) {
           update("usage_update", { used: 800, size: 1048576 });
           update("usage_update", { used: input.includes("DROP_OCCUPANCY_ZERO") ? 0 : 500, size: 1048576 });
+          // stdio and MCP are separate channels; let the drop arrive before the next read.
+          await new Promise((resolve) => setTimeout(resolve, 100));
         }
         const args = { path: "sample.txt", offset: 1, limit: i ? 3 : 2 };
         const result = await mcp("tools/call", { name: "read", arguments: args });
