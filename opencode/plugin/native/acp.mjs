@@ -132,12 +132,18 @@ export class Acp {
     return this.closing ??= this.dispose();
   }
 
+  cancelPrompt() {
+    for (const call of this.pending.values()) {
+      if (call.method !== "session/prompt" || call.cancelled) continue;
+      call.cancelled = true;
+      this.write({ method: "session/cancel", params: { sessionId: this.id } });
+    }
+  }
+
   async dispose() {
     const mcp = await this.opening?.catch(() => undefined);
     if (this.child?.stdin.writable) {
-      if ([...this.pending.values()].some((call) => call.method === "session/prompt")) {
-        this.write({ method: "session/cancel", params: { sessionId: this.id } });
-      }
+      this.cancelPrompt();
       this.child.stdin.end();
     }
     for (const call of this.pending.values()) call.reject(new BridgeError());

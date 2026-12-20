@@ -3,7 +3,16 @@ import { isDeepStrictEqual } from "node:util";
 import { BridgeError } from "./acp.mjs";
 import { compactRead } from "./reads.mjs";
 
-export function digest(value, replacer) {
+// Match the wire representation before Buffer.toJSON or per-byte enumeration.
+function historyPart(_, part) {
+  if (part?.data instanceof Uint8Array && ["file", "image-data", "file-data"].includes(part.type)) {
+    const { buffer, byteOffset, byteLength } = part.data;
+    return { ...part, data: Buffer.from(buffer, byteOffset, byteLength).toString("base64") };
+  }
+  return part;
+}
+
+export function digest(value, replacer = historyPart) {
   return createHash("sha256").update(JSON.stringify(value, replacer)).digest("hex");
 }
 
@@ -25,7 +34,7 @@ function outputBlocks(output) {
       throw new BridgeError(400, "Unsupported tool output");
     });
   }
-  const value = output.value ?? output.reason ?? "Tool execution denied";
+  const value = output.type === "execution-denied" ? output.reason ?? "Tool execution denied" : output.value;
   return [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }];
 }
 
@@ -35,6 +44,11 @@ export function resultIndex(messages) {
     last.content[1]?.type === "file";
   const index = messages.length - (media ? 2 : 1);
   return messages[index]?.role === "tool" ? index : -1;
+}
+
+function parsedInput(input) {
+  if (typeof input !== "string") return input;
+  try { return JSON.parse(input); } catch { return; }
 }
 
 export function toolResult(messages, index, call, previous) {
@@ -47,7 +61,7 @@ export function toolResult(messages, index, call, previous) {
       part.toolCallId !== call.toolCallId || part.toolName !== call.toolName ||
       assistant?.role !== "assistant" || calls.length !== 1 || calls[0].toolCallId !== call.toolCallId ||
       calls[0].toolName !== call.toolName || (calls[0].input !== call.input &&
-        !isDeepStrictEqual(calls[0].input, JSON.parse(call.input)))) {
+        !isDeepStrictEqual(parsedInput(calls[0].input), JSON.parse(call.input)))) {
     throw new BridgeError(409, "Unmatched tool result");
   }
   const content = outputBlocks(part.output);
@@ -100,9 +114,7 @@ function readInput(assistant, result) {
       !["text", "content"].includes(result.output.type)) return;
   const calls = assistant.content.filter((p) => p.type === "tool-call" && p.toolCallId === result.toolCallId);
   if (calls.length !== 1 || calls[0].toolName !== "read") return;
-  const { input } = calls[0];
-  if (typeof input !== "string") return input;
-  try { return JSON.parse(input); } catch { return; }
+  return parsedInput(calls[0].input);
 }
 
 // agy silently drops text after ~192 KB per turn. Prime with complete UTF-8 chunks.
@@ -132,7 +144,10 @@ export function prompts(messages, readMetrics) {
     for (const part of content) {
       if (part.type === "text") append(part.text);
       if (part.type === "file") blocks.push(image(part));
-      if (part.type === "tool-call") append(`\n${part.toolName}(${JSON.stringify(part.input)})`);
+      if (part.type === "tool-call") {
+        const args = typeof part.input === "string" ? part.input : JSON.stringify(part.input);
+        append(`\n${part.toolName}(${args})`);
+      }
       if (part.type === "tool-result") {
         append(`${part.toolName}:\n`);
         const result = outputBlocks(part.output);

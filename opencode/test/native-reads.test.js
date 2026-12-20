@@ -23,6 +23,49 @@ const one = `1: ${"a".repeat(80)}`;
 const two = `2: ${"🍎".repeat(40)}`;
 const three = `3: ${"b".repeat(100)}`;
 
+test("binary history compares the actual image bytes across V3 representations", async () => {
+  const { digest } = await native;
+  const image = (data) => [{ role: "user", content: [{ type: "file", mediaType: "image/png", data }] }];
+  const bytes = new Uint8Array([0, 1, 2, 3]).subarray(1, 3);
+  const expected = digest(image("AQI="));
+  assert.equal(digest(image(bytes)), expected);
+  assert.equal(digest(image(Buffer.from(bytes))), expected);
+  bytes[1] = 3;
+  assert.notEqual(digest(image(bytes)), expected);
+});
+
+test("JSON null is preserved in tool results and history", async () => {
+  const { digest, toolResult } = await native;
+  const messages = read("a", "");
+  messages[1].content[0].output = { type: "json", value: null };
+  const call = { ...messages[0].content[0], input: JSON.stringify(messages[0].content[0].input) };
+  const result = toolResult(messages, 1, call, { length: 0, history: digest([]) });
+  assert.deepEqual(result, { isError: false, content: [{ type: "text", text: "null" }] });
+  assert.match((await render(messages)).text, /read:\nnull$/);
+});
+
+test("serialized tool arguments render once", async () => {
+  const messages = read("a", "ok");
+  const part = messages[0].content[0];
+  const original = await render(messages);
+  part.input = JSON.stringify(part.input);
+  assert.deepEqual(await render(messages), original);
+});
+
+test("serialized tool arguments compare by value", async () => {
+  const { digest, toolResult } = await native;
+  const messages = read("a", "ok");
+  const previous = { length: 0, history: digest([]) };
+  const part = messages[0].content[0];
+  const call = { ...part, input: JSON.stringify(part.input) };
+  part.input = '{ "offset": 1, "path": "file.ts" }';
+  assert.equal(toolResult(messages, 1, call, previous).isError, false);
+  for (const value of ['{"offset":2,"path":"file.ts"}', '{']) {
+    part.input = value;
+    assert.throws(() => toolResult(messages, 1, call, previous), /409/);
+  }
+});
+
 test("OpenCode read headers and truncation notices survive partial overlap", async () => {
   const history = [...read("a", `Read file file.ts, lines 1-2\n${one}\n${two}\n[Output truncated. Continue reading with offset: 3]`),
     ...read("b", `Read file file.ts, lines 2-3\n${two}\n${three}`, "file.ts", 2)];
@@ -155,6 +198,24 @@ test("live read edits and reversions always include neighboring lines", async ()
   assert.ok(result.includes(`${two}\n3: changed\n4: `));
   assert.ok(!result.includes(one));
   assert.ok(send(original).includes(`${two}\n${three}\n4: `));
+});
+
+test("overlapping lines count once towards the live index limit", async () => {
+  const { send } = await live();
+  const lines = Array.from({ length: 4097 }, (_, i) => `${i + 1}: x`).join("\n");
+  assert.equal(send(lines), lines);
+  assert.equal(send(lines), "[lines 1-4097 unchanged from earlier read]");
+  assert.equal(send(lines), lines);
+});
+
+test("short matches left visible do not force restoration of a different range", async () => {
+  const { send } = await live();
+  const tail = `4: ${"d".repeat(80)}\n5: x`;
+  const original = [one, two, three, tail].join("\n");
+  send(original);
+  const edited = send(original.replace(three, "3: changed"));
+  assert.ok(edited.endsWith(tail) && !edited.includes(one));
+  assert.equal(send(tail, { offset: 4 }), "[lines 4-5 unchanged from earlier read]");
 });
 
 test("live read keeps other tools, failures, media, ambiguous and oversized results intact", async () => {

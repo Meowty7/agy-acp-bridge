@@ -53,12 +53,17 @@ async function handle({ method, id, params }) {
     reply(id, {});
   } else if (method === "session/cancel") {
     log("cancel");
-    if (pendingPrompt !== undefined) reply(pendingPrompt, { stopReason: "cancelled" });
+    if (pendingPrompt !== undefined && !process.env.HOLD_CANCEL) reply(pendingPrompt, { stopReason: "cancelled" });
   } else if (method === "session/prompt") {
     const input = params.prompt.map((b) => b.text).join("");
     log("prompt");
     if (input.includes("SYNTHETIC_LATE_RESULT")) {
       if (input.includes("SLOW_TOOL_TEST")) throw new Error("Replayed original task");
+      if (input.includes("SECOND_RESULT")) {
+        const results = input.match(/SYNTHETIC_LATE_RESULT|SECOND_RESULT/g);
+        if (results.join(",") !== "SYNTHETIC_LATE_RESULT,SECOND_RESULT") throw new Error("Wrong result order");
+        log("both-results");
+      }
       log("late-result");
       text("continued");
       reply(id, { stopReason: "end_turn" });
@@ -95,12 +100,21 @@ async function handle({ method, id, params }) {
       return;
     }
     if (input.includes("MULTILINE_TEST")) {
-      text("⚠ INVALID_ARGUMENT (code 400): PRIVATE_DETAIL\nPRIVATE_DETAIL\n");
+      if (input.includes("SPLIT")) {
+        text("⚠ INVALID_ARGUMENT (code 400): PRIVATE_DETAIL\n");
+        text("PRIVATE_DETAIL\n");
+      } else text("⚠ INVALID_ARGUMENT (code 400): PRIVATE_DETAIL\nPRIVATE_DETAIL\n");
+      reply(id, { stopReason: "end_turn" });
+      return;
+    }
+    if (input.includes("MERGED_RETRY")) {
+      text("⚠ API error (attempt 1): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\nrecovered");
       reply(id, { stopReason: "end_turn" });
       return;
     }
     if (input.includes("RATE_TEST") || input.includes("RECOVER_TEST")) {
-      for (let i = 1; i <= (input.includes("RATE_TEST") ? 3 : 1); i++) {
+      const attempts = input.includes("RATE_TEST") ? 3 : input.includes("RETRY_AGAIN") ? 2 : 1;
+      for (let i = 1; i <= attempts; i++) {
         text(`⚠ API error (attempt ${i}): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\n`);
       }
     }
@@ -108,18 +122,40 @@ async function handle({ method, id, params }) {
     const missing = input.includes("MISSING_USAGE");
     update("usage_update", { used: 0, size: 1048576 });
     if (!missing) update("usage_update", { used: metered ? 12156 : 121, size: 1048576 });
-    if (input.includes("LIVE_READS")) {
+    if (input.includes("PARALLEL")) {
+      const calls = ["first.txt", "second.txt"].map((path) =>
+        mcp("tools/call", { name: "read", arguments: { path } }));
+      // A ping on the same socket confirms both calls reached the bridge.
+      await mcp("ping", {});
+      if (input.includes("INTERLEAVE")) {
+        text(input.includes("VISIBLE_WARNING") ? "⚠ careful" : "before");
+        update("agent_thought_chunk", { content: { type: "text", text: "middle" } });
+        if (!input.includes("SLOW_TOOL_TEST")) text("after");
+        await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read" });
+      }
+      if (input.includes("PARKED_ERROR")) {
+        text("⚠ INVALID_ARGUMENT (code 400): PRIVATE_DETAIL\n");
+        return;
+      }
+      log("queued");
+      const responses = await Promise.all(calls);
+      if (input.includes("SLOW_TOOL_TEST")) return;
+      text(responses.every((r) => r.content[0].text === "ok") ? "done" : "bad");
+    } else if (input.includes("LIVE_READS")) {
       for (let i = 0; i < 3; i++) {
+        const args = { path: "sample.txt", offset: 1, limit: i ? 3 : 2 };
         if (i === 1 && input.includes("DROP_OCCUPANCY")) {
           update("usage_update", { used: 800, size: 1048576 });
           update("usage_update", { used: input.includes("DROP_OCCUPANCY_ZERO") ? 0 : 500, size: 1048576 });
-          // stdio and MCP are separate channels; let the drop arrive before the next read.
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // Confirm the preceding stdio updates arrived before using the MCP channel.
+          if (!await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: args })) {
+            throw new Error("Second read denied");
+          }
         }
-        const args = { path: "sample.txt", offset: 1, limit: i ? 3 : 2 };
         const result = await mcp("tools/call", { name: "read", arguments: args });
         const body = result.content[0].text;
-        log(body.includes("unchanged from earlier read") ? "reference" : "full");
+        log(body.includes("unchanged from earlier read") ? "reference" :
+          /^1: .+\n2: .+/.test(body) ? "full" : "missing-lines");
         if (i === 1 && !body.includes("3: NEW_LINE")) log("missing-tail");
       }
       text("done");
@@ -141,13 +177,17 @@ async function handle({ method, id, params }) {
         // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
         if (!result && input.includes("WARN_TOOL_TEST")) return;
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
+        if (input.includes("RETRY_AGAIN")) {
+          text("⚠ API error (attempt 1): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\n");
+        }
         if (metered) {
           if (!missing) update("usage_update", { used: 12260, size: 1048576 });
           const second = { path: "second.txt" };
           if (!await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: second })) {
             throw new Error("Second read denied");
           }
-          await mcp("tools/call", { name: "read", arguments: second });
+          const next = await mcp("tools/call", { name: "read", arguments: second });
+          if (next?.isError || next?.content[0]?.text !== "SYNTHETIC_OK") throw new Error("Wrong second result");
           if (!missing) update("usage_update", { used: 12318, size: 1048576 });
         }
         if (input.includes("REVOKE_TOOL_TEST")) {

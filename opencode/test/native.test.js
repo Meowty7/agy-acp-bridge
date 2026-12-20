@@ -43,6 +43,18 @@ async function stream(model, input) {
 }
 const text = (parts) => parts.filter((p) => p.type === "text-delta").map((p) => p.delta).join("");
 
+function appendResult(req, call, value) {
+  req.prompt.push({ role: "assistant", content: [call] }, { role: "tool", content: [{
+    type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName,
+    output: { type: "text", value },
+  }] });
+}
+
+async function waitEvent(events, event) {
+  for (let i = 0; i < 200 && !events().includes(event); i++) await delay(10);
+  assert.ok(events().includes(event), `missing event: ${event}`);
+}
+
 test("native ACP sends instructions once, resumes by matching history, isolates auxiliary turns", async (t) => {
   const { model, events } = await fixture(t);
   assert.equal(model.specificationVersion, "v3");
@@ -153,8 +165,8 @@ test("a late tool result continues once after the MCP deadline without resending
   assert.equal(events().filter((e) => e === "late-result").length, 1);
 });
 
-test("an interruption invalidates a late tool result", async (t) => {
-  const { model, events, sdk } = await fixture(t, {}, { toolHoldMs: 30 });
+test("an interruption invalidates a late tool result without cancelling twice", async (t) => {
+  const { model, events, sdk } = await fixture(t, { HOLD_CANCEL: "1" }, { toolHoldMs: 30 });
   const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
   const call = (await stream(model, req)).find((p) => p.type === "tool-call");
   for (let i = 0; i < 100 && !events().includes("cancel"); i++) await delay(10);
@@ -165,8 +177,74 @@ test("an interruption invalidates a late tool result", async (t) => {
     output: { type: "text", value: "SYNTHETIC_LATE_RESULT" },
   }] });
   await assert.rejects(stream(model, req), /409/);
+  await sdk.close();
+  assert.equal(events().filter((v) => v === "cancel").length, 1);
   assert.ok(!events().includes("late-result"));
 });
+
+test("output while parked precedes the next parallel call exactly once", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("PARALLEL INTERLEAVE VISIBLE_WARNING")]), tools: [read] };
+  const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+  await waitEvent(events, "queued");
+  appendResult(req, first, "ok");
+  const next = await stream(model, req);
+  assert.deepEqual(next.filter((p) => p.delta).map((p) => [p.type, p.delta]),
+    [["text-delta", "⚠ careful"], ["reasoning-delta", "middle"], ["text-delta", "after"]]);
+  assert.equal(next.at(-2).type, "tool-call");
+  appendResult(req, next.at(-2), "ok");
+  assert.equal(text(await stream(model, req)), "done");
+});
+
+test("terminal errors while parked reach only the matching continuation", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("PARALLEL PARKED_ERROR")]), tools: [read] };
+  const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+  await waitEvent(events, "cancel");
+  const wrong = { ...req, prompt: req.prompt.slice() };
+  appendResult(wrong, { ...first, toolCallId: "other" }, "ok");
+  await assert.rejects(stream(model, wrong), /409/);
+  appendResult(req, first, "ok");
+  await assert.rejects(stream(model, req), /AGY_BRIDGE: 400/);
+  await assert.rejects(stream(model, req), /409/);
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+});
+
+for (const revoke of [false, true]) {
+  test(`deferred parallel tools preserve order and check availability (revoke=${revoke})`, async (t) => {
+    const { model, events } = await fixture(t, {}, { toolHoldMs: 5000 });
+    const schedule = globalThis.setTimeout;
+    let expire;
+    t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+      if (ms > 4000 && ms <= 5000) expire = fn;
+      return schedule(fn, ms, ...args);
+    });
+    const req = { ...request([user("PARALLEL SLOW_TOOL_TEST INTERLEAVE VISIBLE_WARNING")]), tools: [read] };
+    const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+    assert.equal(JSON.parse(first.input).path, "first.txt");
+    await waitEvent(events, "queued");
+    expire();
+    await waitEvent(events, "cancel");
+    appendResult(req, first, "SYNTHETIC_LATE_RESULT");
+    if (revoke) req.tools = [];
+    let parts = await stream(model, req);
+    if (revoke) assert.equal(text(parts), "⚠ carefulcontinued");
+    if (!revoke) {
+      const second = parts.find((p) => p.type === "tool-call");
+      assert.ok(second, "second call lost after deferral");
+      assert.equal(JSON.parse(second.input).path, "second.txt");
+      assert.notEqual(second.toolCallId, first.toolCallId);
+      assert.equal(events().filter((e) => e === "prompt").length, 1);
+      await assert.rejects(stream(model, req), /409/);
+      appendResult(req, second, "SECOND_RESULT");
+      parts = await stream(model, req);
+    }
+    if (!revoke) assert.equal(text(parts), "continued");
+    assert.equal(events().includes("both-results"), !revoke);
+    assert.equal(events().filter((e) => e === "prompt").length, 2);
+    assert.equal(events().filter((e) => e === "cancel").length, 1);
+  });
+}
 
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
@@ -304,6 +382,39 @@ test("native recovery hides intermediate warnings and preserves images", async (
   assert.ok(events().includes("image"));
 });
 
+test("split terminal diagnostics never become an answer", async (t) => {
+  const { model } = await fixture(t);
+  const { stream } = await model.doStream(request([user("SPLIT MULTILINE_TEST")]));
+  const deltas = [];
+  await assert.rejects(async () => {
+    for await (const part of stream) if (part.delta) deltas.push(part.delta);
+  }, /AGY_BRIDGE: 400/);
+  assert.deepEqual(deltas, []);
+});
+
+test("a retry can recover with text in the same chunk", async (t) => {
+  const { model } = await fixture(t);
+  assert.equal(text(await stream(model, request([user("MERGED_RETRY")]))), "recovered");
+});
+
+test("a retry can recover directly into a tool call", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("RECOVER_TEST TOOL_TEST")]), tools: [read] };
+  const parts = await stream(model, req);
+  assert.equal(text(parts).trim(), "");
+  assert.equal(parts.at(-1).finishReason.unified, "tool-calls");
+  appendResult(req, parts.find((p) => p.type === "tool-call"), "SYNTHETIC_OK");
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+});
+
+test("a successful tool call resets the retry budget", async (t) => {
+  const { model } = await fixture(t);
+  const req = { ...request([user("RECOVER_TEST RETRY_AGAIN TOOL_TEST")]), tools: [read] };
+  const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, first, "SYNTHETIC_OK");
+  assert.equal(text(await stream(model, req)), "ok");
+});
 test("native context priming preserves UTF-8, drops intermediate output and sends the tail", async (t) => {
   const { model, events } = await fixture(t);
   const parts = await stream(model, request([user("a" + "🚲".repeat(50000) + " FIRST_TEST")]));
@@ -318,9 +429,9 @@ test("a tool boundary flushes user-visible warnings, and abort while parked canc
   const parts = await stream(model, { ...request([user("WARN_TOOL_TEST")]), tools: [read], abortSignal: ctl.signal });
   assert.equal(text(parts), "⚠ careful");
   ctl.abort();
-  for (let i = 0; i < 50 && !events().includes("cancel"); i++) await delay(10);
-  assert.equal(events().filter((e) => e === "cancel").length, 1);
+  await waitEvent(events, "cancel");
   await sdk.close();
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
   assert.ok(!events().includes("tool-result"));
 });
 
@@ -336,7 +447,8 @@ test("OpenCode interruption cancels only the matching parked step without an abo
   await delay(30);
   assert.ok(!events().includes("cancel"));
   sdk.interrupt("selected", Date.now());
-  for (let i = 0; i < 50 && !events().includes("cancel"); i++) await delay(10);
+  await waitEvent(events, "cancel");
+  await sdk.close();
   assert.equal(events().filter((e) => e === "cancel").length, 1);
   assert.ok(!events().includes("unexpected-resume"));
 });
@@ -363,7 +475,7 @@ test("native abort before opening and midstream reader cancellation without Abor
   assert.equal(events().filter((e) => e === "cancel").length, 1);
 });
 test("aborting an active stream does not cancel the following turn", async (t) => {
-  const { model, events } = await fixture(t);
+  const { model, events, sdk } = await fixture(t);
   const ctl = new AbortController();
   const req = { ...request([user("HANG_TEST")]), abortSignal: ctl.signal };
   const reader = (await model.doStream(req)).stream.getReader();
@@ -371,7 +483,7 @@ test("aborting an active stream does not cancel the following turn", async (t) =
   ctl.abort();
   await assert.rejects(reader.read(), { name: "AbortError" });
   assert.equal(text(await stream(model, request([user("next")]))), "two");
-  await delay(20);
+  await sdk.close();
   assert.equal(events().filter((e) => e === "cancel").length, 1);
 });
 

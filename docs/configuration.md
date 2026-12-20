@@ -197,9 +197,11 @@ history, call ID, tool name and arguments.
 
 When a tool takes longer than 150 seconds, the plugin stops the ACP
 prompt before the three-minute MCP deadline. OpenCode keeps running the tool. The plugin
-waits up to another 30 minutes and sends the matching result in a new prompt in the same
-ACP session, without resubmitting the original task. Interrupting the turn discards the
-pending result. In v0.4.0, the pending call expires after three minutes.
+waits up to another 30 minutes for the matching result. It passes any queued parallel
+calls to OpenCode one at a time, skipping tools that are no longer available. Once the
+last call finishes, the plugin sends the verified results in order in a new prompt in
+the same ACP session, without resubmitting the original task. Interrupting the turn
+discards pending calls and results. In v0.4.0, the pending call expires after three minutes.
 
 An expired or mismatched call can return
 `AGY_BRIDGE: 409`. Check which tools finished before continuing: sending the same task again

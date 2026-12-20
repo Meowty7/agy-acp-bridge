@@ -31,6 +31,7 @@ function fold({ offset, lines, count, header }, matches, metrics) {
     const saved = Buffer.byteLength(original) - Buffer.byteLength(marker);
     metrics.repeatedLines += i - start;
     metrics.savedBytes += Math.max(0, saved);
+    if (saved <= 0) matches.fill(false, start, i);
     out.push(saved > 0 ? marker : original);
   }
   return out.concat(lines.slice(count)).join("\n");
@@ -104,9 +105,15 @@ export class LiveReads {
     }
     this.liveReads++;
     this.liveBytes += bytes;
-    if (this.index.size + read.count > maxLines) this.reset();
     const sequence = ++this.sequence;
     const path = hash(read.path);
+    if (this.index.size + read.count > maxLines) {
+      let size = this.index.size;
+      for (let i = 0; i < read.count; i++) {
+        if (!this.index.has(`${path}:${read.offset + i}`)) size++;
+      }
+      if (size > maxLines) this.reset();
+    }
     const matches = [];
     const changes = [];
     const entries = [];
