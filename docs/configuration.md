@@ -241,8 +241,13 @@ plugin reports `usage_update.used` for that step, including steps that end in a 
 For example, a turn with two reads used 12,329 tokens of context while ACP reported
 36,765 tokens across all three model calls. Repeated cache reads count toward the latter.
 The provider keeps those turn totals in `usage.raw`; OpenCode 2.5.1 does not display them
-as a separate counter. Without a fresh measurement, the plugin uses final usage only for
-a single-step turn. Upgrading does not rewrite measurements saved in older sessions.
+as a separate counter.
+
+`agy` 1.6.3 also measures each model call. The plugin reports the output, reasoning and
+cached tokens of each step from it, which OpenCode uses for its speed and token counts.
+Without that measurement, it estimates the output from the visible text, which leaves out
+hidden reasoning. Without `usage_update.used`, it uses final usage only for a single-step
+turn. Upgrading does not rewrite measurements saved in older sessions.
 
 ### Upgrading from v0.4
 

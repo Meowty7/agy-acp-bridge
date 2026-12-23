@@ -11,7 +11,7 @@ const toolCall = (toolName, args) =>
 const userMessage = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const toolError = (text) => ({ isError: true, content: [{ type: "text", text }] });
 const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-const noTokens = () => ({ inputTokens: 0, cachedReadTokens: 0, outputTokens: 0 });
+const noTokens = () => ({ inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, thoughtTokens: 0 });
 const noCounts = () => ({ tools: 0, large: 0, calls: 0, ...noTokens() });
 
 // agy saves text or an image over 10,240 bytes to a file and gives the model only its path,
@@ -280,11 +280,11 @@ class Session {
   // OpenCode uses the last step's input + output as its context window. ACP's
   // final usage adds up all model calls, including repeated reads of the same prefix.
   usage(raw) {
-    const used = this.used;
-    this.used = undefined;
+    const { used, measured } = this;
+    this.used = this.measured = undefined;
     const single = this.hasTools ? undefined : raw;
-    let output = tokenCount(single?.outputTokens);
-    let cacheRead = tokenCount(single?.cachedReadTokens);
+    let output = measured?.output ?? tokenCount(single?.outputTokens);
+    let cacheRead = measured?.cacheRead ?? tokenCount(single?.cachedReadTokens);
     let noCache = tokenCount(single?.inputTokens);
     let total;
     if (used !== undefined) {
@@ -300,7 +300,7 @@ class Session {
     }
     return {
       inputTokens: { total, noCache, cacheRead, cacheWrite: undefined },
-      outputTokens: { total: output, text: undefined, reasoning: undefined },
+      outputTokens: { total: output, text: undefined, reasoning: measured && Math.min(output, measured.reasoning) },
       raw,
     };
   }
@@ -329,7 +329,14 @@ class Session {
         this.used = update.used;
         // agy sends one of these for each model call.
         this.counts.calls++;
-        this.countTokens(update._meta?.antigravity?.turnUsage);
+        const totals = update._meta?.antigravity?.turnUsage;
+        const added = this.countTokens(totals);
+        if (tokenCount(totals?.outputTokens) !== undefined) {
+          // Later calls of the step read back what it just sent. Only the first shows what was already cached.
+          this.measured ??= { output: 0, reasoning: 0, cacheRead: added.cachedReadTokens };
+          this.measured.output += added.outputTokens;
+          this.measured.reasoning += added.thoughtTokens;
+        }
       }
     }
     if (!text) return;
@@ -346,11 +353,13 @@ class Session {
 
   // The totals agy reports restart with each ACP prompt. Add only what is new.
   countTokens(totals) {
-    for (const key in this.counted) {
-      const added = Math.max(0, (tokenCount(totals?.[key]) ?? 0) - this.counted[key]);
-      this.counted[key] += added;
-      this.counts[key] += added;
+    const added = noTokens();
+    for (const key in added) {
+      added[key] = Math.max(0, (tokenCount(totals?.[key]) ?? 0) - this.counted[key]);
+      this.counted[key] += added[key];
+      this.counts[key] += added[key];
     }
+    return added;
   }
 
   report(segment) {

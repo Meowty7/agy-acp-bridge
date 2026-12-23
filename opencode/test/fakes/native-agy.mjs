@@ -94,6 +94,19 @@ async function handle({ method, id, params }) {
       text("pending");
       return;
     }
+    // agy 1.6.3 adds the running totals of the prompt to every update.
+    const totals = { inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, thoughtTokens: 0 };
+    const modelCall = (...added) => {
+      Object.keys(totals).forEach((key, i) => { totals[key] += added[i]; });
+      update("usage_update", { used: added[0] + added[1] + added[2], size: 1048576, _meta: { antigravity: { turnUsage: { ...totals } } } });
+    };
+    if (input.includes("CHUNK_USAGE")) {
+      const loading = input.includes("Context still loading");
+      modelCall(...loading ? [60000, 0, 1, 0] : [50000, 60001, 10, 5]);
+      text(loading ? "OK" : "loaded");
+      reply(id, { stopReason: "end_turn", usage: totals });
+      return;
+    }
     if (input.includes("DENY_TEST")) {
       text("⚠ API er");
       text("ror (attempt 1): PERMISSION_DENIED (code 403): PRIVATE_DETAIL\n");
@@ -139,7 +152,17 @@ async function handle({ method, id, params }) {
     const missing = input.includes("MISSING_USAGE");
     const used = Number(/USED=(\d+)/.exec(input)?.[1] ?? (metered ? 12156 : 121));
     update("usage_update", { used: 0, size: 1048576 });
-    // agy 1.6.3 adds the running totals of the prompt to every update.
+    if (input.includes("STEP_USAGE")) {
+      modelCall(8391, 0, 1181, 1173);
+      modelCall(9604, 0, 80, 27);
+      const args = { path: "sample.txt" };
+      await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: args });
+      await mcp("tools/call", { name: "read", arguments: args });
+      modelCall(3561, 6149, 37, 34);
+      text("ok");
+      reply(id, { stopReason: "end_turn", usage: totals });
+      return;
+    }
     const running = input.includes("SLOW_TOOL_TEST") && { _meta: { antigravity: { turnUsage: tokens(20, 100, 1) } } };
     if (!missing) update("usage_update", { used, size: 1048576, ...running });
     if (input.includes("SERIAL")) {

@@ -509,6 +509,25 @@ test("each tool step reports its own context occupancy, not cumulative ACP consu
   assert.equal(steps.at(-1).raw.thoughtTokens, 134);
 });
 
+const split = ({ inputTokens: input, outputTokens: output }) =>
+  [input.noCache, input.cacheRead, output.total, output.reasoning];
+
+test("each step reports the output, reasoning and cache agy measured for its model calls", async (t) => {
+  const { model } = await fixture(t);
+  const req = { ...request([user("STEP_USAGE")]), tools: [read] };
+  const parts = await stream(model, req);
+  // Two model calls before the tool. The context is what the second one used: 9604 + 80.
+  assert.deepEqual(split(parts.at(-1).usage), [8423, 0, 1261, 1200]);
+  appendResult(req, parts.find((p) => p.type === "tool-call"), "SYNTHETIC_OK");
+  assert.deepEqual(split((await stream(model, req)).at(-1).usage), [3561, 6149, 37, 34]);
+});
+
+test("context loaded in several prompts counts as new input, not as cached", async (t) => {
+  const { model } = await fixture(t);
+  const { usage } = await model.doGenerate(request([user(`CHUNK_USAGE ${"x".repeat(200000)} CHUNK_USAGE`)], "compaction"));
+  assert.deepEqual(split(usage), [110000, 0, 11, 5]);
+});
+
 test("partial ACP counters cannot corrupt occupancy or invent an unmeasured prompt", async (t) => {
   const { model } = await fixture(t);
   const { usage } = await model.doGenerate(request([user("PARTIAL_USAGE")], "generate"));
