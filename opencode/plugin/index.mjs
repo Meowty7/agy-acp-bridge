@@ -17,6 +17,7 @@ const MODELS = [
   { id: "gemini-4-neon", name: "Gemini 4 Neon", context: 1000000, effort: ["low", "medium", "high", "xhigh"] },
   { id: "gemini-4-carbon", name: "Gemini 4 Carbon", context: 1000000, effort: ["low", "medium", "high"] },
   { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", context: 1000000, effort: ["low", "medium", "high", "xhigh"] },
+  { id: "gemini-helium", name: "Gemini Helium", context: 1000000, effort: ["low", "medium", "high", "xhigh"] },
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", context: 200000, effort: ["low", "medium", "high"] },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", context: 200000, effort: ["low", "medium", "high"] },
   { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", context: 1000000 },

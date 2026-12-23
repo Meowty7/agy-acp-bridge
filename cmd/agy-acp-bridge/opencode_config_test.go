@@ -41,11 +41,12 @@ func TestOpenCodeConfig(t *testing.T) {
 		"gemini-4-neon":     {"low", "medium", "high", "xhigh"},
 		"gemini-4-carbon":   {"low", "medium", "high"},
 		"gemini-4-hydrogen": {"low", "medium", "high", "xhigh"},
+		"gemini-helium":     {"low", "medium", "high", "xhigh"},
 		"claude-opus-5-5":   {"low", "medium", "high"},
 		"claude-sonnet-5-5": {"low", "medium", "high"},
 	}
-	if len(provider.Models) != 8 {
-		t.Fatalf("got %d catalog entries, want 8", len(provider.Models))
+	if len(provider.Models) != 9 {
+		t.Fatalf("got %d catalog entries, want 9", len(provider.Models))
 	}
 	for family, levels := range want {
 		model := provider.Models[family]

@@ -135,6 +135,18 @@ test("explicit native mode overrides legacy HTTP options without probing HTTP", 
   await cleanup();
 });
 
+test("the catalog offers Gemini Helium with its four efforts", async () => {
+  const fake = fakeCtx({ options: { native: true } });
+  fake.ctx.aisdk = { hook() {} };
+  const { cleanup } = await runSetup(fake);
+  const helium = fake.adds[0].models.find((m) => m.id === "gemini-helium");
+  assert.equal(helium.name, "Gemini Helium");
+  assert.equal(helium.modelID, "gemini-helium-medium");
+  assert.deepEqual(helium.variants.map((v) => v.id), ["low", "medium", "high", "xhigh"]);
+  assert.deepEqual(helium.limit, { context: 1000000, output: 65536 });
+  await cleanup();
+});
+
 test("live read dedup rejects unknown modes before creating the native SDK", async () => {
   for (const nativeReadDedup of [true, null, "auto", "adaptive "]) {
     const fake = fakeCtx({ options: { native: true, nativeReadDedup } });
@@ -144,10 +156,10 @@ test("live read dedup rejects unknown modes before creating the native SDK", asy
 });
 
 test("native compaction accepts only catalog ACP model IDs", async () => {
-  for (const nativeCompactionModel of ["gemini-4-hydrogen-low", "unknown", "gemini-4-neon", null]) {
+  for (const nativeCompactionModel of ["gemini-4-hydrogen-low", "gemini-helium-low", "unknown", "gemini-4-neon", null]) {
     const fake = fakeCtx({ options: { native: true, nativeCompactionModel } });
     fake.ctx.aisdk = { hook() {} };
-    if (nativeCompactionModel === "gemini-4-hydrogen-low") {
+    if (nativeCompactionModel?.endsWith("-low")) {
       const { cleanup } = await runSetup(fake);
       await cleanup();
     } else await assert.rejects(runSetup(fake), /nativeCompactionModel/);

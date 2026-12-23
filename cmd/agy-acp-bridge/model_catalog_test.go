@@ -10,6 +10,7 @@ import (
 
 func TestAdvertisedModelCatalog(t *testing.T) {
 	want := []string{
+		"gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-medium", "gemini-helium-low",
 		"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
 		"claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
 		"claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
@@ -66,7 +67,7 @@ func TestOpenCodeConfigByteSnapshot(t *testing.T) {
 	if err := printOpenCodeConfig([]string{"--port", "9999", "--token-file", "local token", "--set-default"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(out.Bytes())); got != "f1e2c3408f46badee703cbe5b74fd9bb70dbceec6edb347e1255cb24ccc5445c" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(out.Bytes())); got != "dc4a71dbd021d6561931f2e4815c0f795545c4a54549ef24dd3f71d141f7d40e" {
 		t.Errorf("opencode-config SHA-256 = %s; snapshot differs", got)
 	}
 }

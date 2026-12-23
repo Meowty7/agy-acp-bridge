@@ -48,6 +48,7 @@ var (
 	tokenDigest [32]byte
 
 	models = []string{
+		"gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-medium", "gemini-helium-low",
 		"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
 		"claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
 		"claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",

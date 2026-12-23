@@ -40,6 +40,7 @@ func printOpenCodeConfig(args []string, out io.Writer) error {
 		{"gemini-4-neon", "Gemini 4 Neon", 1000000, true},
 		{"gemini-4-carbon", "Gemini 4 Carbon", 1000000, true},
 		{"gemini-4-hydrogen", "Gemini 4 Hydrogen", 1000000, true},
+		{"gemini-helium", "Gemini Helium", 1000000, true},
 		{"claude-opus-5-5", "Claude Opus 5.5", 200000, true},
 		{"claude-sonnet-5-5", "Claude Sonnet 5.5", 200000, true},
 		{"gemini-pro-orchestrator", "Orchestrator (Carbon)", 1000000, false},
