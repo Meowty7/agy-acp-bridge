@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const log = (tag) => appendFileSync(process.env.NATIVE_TRACE, tag + "\n");
@@ -46,6 +46,8 @@ async function handle({ method, id, params }) {
   } else if (method === "session/new") {
     const system = params._meta?.antigravity?.systemPrompt?.append || "";
     log(system.includes("SYSTEM_MARK") ? "system" : "new");
+    const agent = readFileSync(".agents/agents/agy-acp-bridge-lean.md", "utf8");
+    if (!agent.includes("\nexcludeDefaultComponents: true\n")) log("agy-prompt");
     [server] = params.mcpServers;
     if (server) {
       const env = Object.fromEntries(server.env.map(({ name, value }) => [name, value]));

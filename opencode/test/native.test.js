@@ -69,6 +69,7 @@ test("native ACP sends instructions once, resumes by matching history, isolates 
   assert.equal(text(second), "two");
   assert.equal(events().filter((e) => e === "system").length, 2);
   assert.ok(!events().includes("duplicated-system"));
+  assert.ok(!events().includes("agy-prompt"), "agy must not add its own instructions or the user's skills");
   assert.ok(!events().includes("other"));
   await stream(model, request([user("different branch")]));
   assert.equal(events().filter((e) => e === "system").length, 3);

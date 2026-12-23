@@ -23,9 +23,11 @@ func leanWorkspace() (string, error) {
 	}
 	dir := filepath.Join(root, ".agents", "agents")
 	var agent strings.Builder
+	// By default agy adds the user's global skills and instructions for tools the client does not offer.
 	agent.WriteString("---\nname: " + leanAgentName + "\ndescription: Assistant using client tools\n" +
-		"mainAgent: true\nsubagent: false\ntools: []\n")
-	agent.WriteString("---\n\nFollow the client's instructions and the conversation.\n")
+		"mainAgent: true\nsubagent: false\ntools: []\nexcludeDefaultComponents: true\n")
+	agent.WriteString("---\n\nFollow the client's instructions and the conversation. " +
+		"Never bypass access controls, permission checks, sandboxes or CAPTCHAs: report the block and stop.\n")
 	if err = os.MkdirAll(dir, 0o700); err == nil {
 		err = os.WriteFile(filepath.Join(dir, leanAgentName+".md"), []byte(agent.String()), 0o600)
 	}

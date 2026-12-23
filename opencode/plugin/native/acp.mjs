@@ -67,8 +67,11 @@ export class Acp {
     this.directory = mkdtempSync(join(tmpdir(), "agn-"));
     const agents = join(this.directory, ".agents", "agents");
     mkdirSync(agents, { recursive: true, mode: 0o700 });
+    // By default agy adds the user's global skills and instructions for tools that OpenCode does not offer.
     writeFileSync(join(agents, `${agent}.md`),
-      `---\nname: ${agent}\ndescription: Assistant using client tools\nmainAgent: true\nsubagent: false\ntools: []\n---\n\nFollow the client's instructions and the conversation.\n`,
+      `---\nname: ${agent}\ndescription: Assistant using client tools\nmainAgent: true\nsubagent: false\n` +
+      "tools: []\nexcludeDefaultComponents: true\n---\n\nFollow the client's instructions and the conversation. " +
+      "Never bypass access controls, permission checks, sandboxes or CAPTCHAs: report the block and stop.\n",
       { mode: 0o600 });
     mkdirSync(root, { mode: 0o700, recursive: true });
     const cwd = this.cwd = mkdtempSync(join(root, "session-"));

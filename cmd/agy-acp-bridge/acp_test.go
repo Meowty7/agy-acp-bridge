@@ -281,6 +281,9 @@ func TestACPLeanAgentHasNoPlaceholderServers(t *testing.T) {
 	if !strings.Contains(string(agent), "tools: []\n") || strings.Contains(string(agent), "mcpServers:") {
 		t.Errorf("lean agent must disable builtins without placeholder servers: %s", agent)
 	}
+	if !strings.Contains(string(agent), "\nexcludeDefaultComponents: true\n") {
+		t.Errorf("lean agent must leave out agy's own instructions and the user's skills: %s", agent)
+	}
 	e := startACP(t, "AGY_PROXY_ACP_LEAN", "1")
 	e.post("k", body("["+um("hello")+"]", toolsA))
 	ns := e.in("session/new")

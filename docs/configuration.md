@@ -90,6 +90,7 @@ opencode run -m "antigravity-native/gemini-4-hydrogen#low" "Reply with OK"
 stdio. It needs no bridge port, local bearer token or Go binary. OpenCode's system instructions
 go through ACP system metadata. A private per-session MCP relay returns tool calls to
 OpenCode for permission checks and execution. Only advertised OpenCode tools are available.
+`agy` does not add [its own instructions or your global skills](how-it-works.md#sessions).
 Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`. Native mode
 already separates request types. It does not need `turnHandling` or `hooksOnly`.
 
