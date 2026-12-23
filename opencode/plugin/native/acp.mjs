@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -8,8 +8,28 @@ import { openMcp } from "./mcp.mjs";
 const agent = "agy-acp-bridge-lean";
 
 export class BridgeError extends Error {
-  constructor(status = 502, message = "agy ACP request failed") {
+  constructor(status = 502, message = status === 401
+    ? "Sign in to Antigravity again: run agy in a terminal." : "agy ACP request failed") {
     super(`AGY_BRIDGE: ${status} ${message}`);
+  }
+}
+
+const day = 86400000;
+
+// A host that was killed leaves its private directories behind. Live sessions refresh theirs
+// daily, and a week also covers a suspended laptop. A failure here must not affect the turn.
+function removeStale(parent, pattern, marker = "") {
+  let names = [];
+  try { names = readdirSync(parent).filter((name) => pattern.test(name)); } catch {}
+  for (const name of names) {
+    const path = join(parent, name);
+    try {
+      const stat = lstatSync(path);
+      const own = stat.isDirectory() && stat.uid === (process.getuid?.() ?? stat.uid);
+      if (own && Date.now() - stat.mtimeMs > 7 * day && existsSync(join(path, marker))) {
+        rmSync(path, { recursive: true, force: true });
+      }
+    } catch {}
   }
 }
 
@@ -39,13 +59,17 @@ export class Acp {
   async open(modelId, system, tools) {
     const home = this.env.HOME || homedir();
     const cache = this.env.XDG_CACHE_HOME || join(home, ".cache");
+    const root = join(cache, "agy-acp-bridge", "native");
+    const slots = join(home, ".gemini", "antigravity-cli", "mcp");
+    removeStale(tmpdir(), /^agn-\w{6}$/, join(".agents", "agents", `${agent}.md`));
+    removeStale(root, /^session-\w{6}$/);
+    removeStale(slots, /^agynative[0-9a-f]{12}$/);
     this.directory = mkdtempSync(join(tmpdir(), "agn-"));
     const agents = join(this.directory, ".agents", "agents");
     mkdirSync(agents, { recursive: true, mode: 0o700 });
     writeFileSync(join(agents, `${agent}.md`),
       `---\nname: ${agent}\ndescription: Assistant using client tools\nmainAgent: true\nsubagent: false\ntools: []\n---\n\nFollow the client's instructions and the conversation.\n`,
       { mode: 0o600 });
-    const root = join(cache, "agy-acp-bridge", "native");
     mkdirSync(root, { mode: 0o700, recursive: true });
     const cwd = this.cwd = mkdtempSync(join(root, "session-"));
     this.tools = tools;
@@ -57,7 +81,7 @@ export class Acp {
       this.mcp = await this.opening;
       if (this.closing) throw new BridgeError();
       const slot = this.mcp.server.name;
-      const schemas = join(home, ".gemini", "antigravity-cli", "mcp", slot);
+      const schemas = join(slots, slot);
       if (existsSync(schemas)) throw new BridgeError(409, "MCP slot already exists");
       this.schemas = schemas;
       system += `\n\nUse only OpenCode tools via call_mcp_tool with ServerName "${slot}". ` +
@@ -113,7 +137,9 @@ export class Acp {
     if (!method) {
       const call = this.pending.get(id);
       this.pending.delete(id);
-      if (error) call?.reject(new BridgeError());
+      // Other failures can share the ACP code for a missing sign-in.
+      const signedOut = error?.code === -32000 && /^authentication required/i.test(error.message);
+      if (error) call?.reject(new BridgeError(signedOut ? 401 : 502));
       else call?.resolve(result);
       return;
     }
@@ -130,6 +156,16 @@ export class Acp {
 
   close() {
     return this.closing ??= this.dispose();
+  }
+
+  // Other instances take private directories for leftovers when they stop changing.
+  refresh() {
+    const now = Date.now();
+    for (const path of [this.schemas, this.cwd, this.directory]) {
+      try {
+        if (path && now - lstatSync(path).mtimeMs > day) utimesSync(path, now / 1000, now / 1000);
+      } catch {}
+    }
   }
 
   cancelPrompt() {

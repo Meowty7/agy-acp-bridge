@@ -147,6 +147,31 @@ test("the catalog offers Gemini Helium with its four efforts", async () => {
   await cleanup();
 });
 
+test("a deleted session is forgotten; other endings only interrupt its pending tool", async () => {
+  const fake = fakeCtx({ options: { native: true } });
+  let provide;
+  fake.ctx.aisdk = { hook: (name, handler) => { if (name === "sdk") provide = handler; } };
+  let start;
+  const ready = new Promise((resolve) => { start = resolve; });
+  fake.ctx.event = { async *subscribe({ types }) {
+    await ready;
+    yield* [
+      { type: "session.execution.interrupted", created: 5, data: { sessionID: "a" } },
+      { type: "session.execution.failed", created: 6, data: { sessionID: "b" } },
+      { type: "session.deleted", created: 7, data: { sessionID: "c" } },
+    ].filter((event) => types.includes(event.type));
+  } };
+  const { cleanup } = await runSetup(fake);
+  const event = { package: fake.adds[0].info.package.slice(6) };
+  await provide(event);
+  const calls = [];
+  for (const name of ["interrupt", "forget"]) event.sdk[name] = (...args) => calls.push([name, ...args]);
+  start();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(calls, [["interrupt", "a", 5], ["interrupt", "b", 6], ["forget", "c"]]);
+  await cleanup();
+});
+
 test("live read dedup rejects unknown modes before creating the native SDK", async () => {
   for (const nativeReadDedup of [true, null, "auto", "adaptive "]) {
     const fake = fakeCtx({ options: { native: true, nativeReadDedup } });

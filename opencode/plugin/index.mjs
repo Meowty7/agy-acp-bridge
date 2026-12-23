@@ -148,7 +148,8 @@ function buildModels(providerID) {
 async function watchInterruptions(events, sdk, signal) {
   const types = ["session.execution.interrupted", "session.execution.failed", "session.deleted"];
   for await (const event of events.subscribe({ types, signal })) {
-    sdk.interrupt(event.data.sessionID, event.created);
+    if (event.type === "session.deleted") sdk.forget(event.data.sessionID);
+    else sdk.interrupt(event.data.sessionID, event.created);
   }
 }
 

@@ -63,7 +63,7 @@ export function recordReadMetrics(cwd, line) {
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile() || stat.nlink !== 1) return;
-      if (stat.size + line.length + 1 > 65536) ftruncateSync(fd);
+      if (stat.size + line.length + 1 > 1048576) ftruncateSync(fd);
       writeSync(fd, line + "\n");
     } finally {
       closeSync(fd);

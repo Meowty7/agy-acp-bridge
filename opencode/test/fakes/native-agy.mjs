@@ -10,7 +10,9 @@ const update = (sessionUpdate, extra) =>
   out({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...extra } } });
 const text = (text) => update("agent_message_chunk", { content: { type: "text", text } });
 const pending = new Map();
-let server, relay, pendingPrompt, unsent = [], serial = 0;
+const tokens = (inputTokens, cachedReadTokens, outputTokens) =>
+  ({ inputTokens, cachedReadTokens, outputTokens, totalTokens: inputTokens + cachedReadTokens + outputTokens });
+let server, relay, pendingPrompt, cancelled, answered, unsent = [], serial = 0;
 function rpc(write, method, params) {
   return new Promise((resolve) => {
     const id = ++serial;
@@ -35,6 +37,8 @@ async function handle({ method, id, params }) {
     log("init");
     if (process.env.HANG_INIT) return;
     reply(id, { protocolVersion: 1 });
+  } else if (method === "session/new" && process.env.SIGNED_OUT) {
+    out({ id, error: { code: -32000, message: "Authentication required" } });
   } else if (method === "session/new") {
     const system = params._meta?.antigravity?.systemPrompt?.append || "";
     log(system.includes("SYSTEM_MARK") ? "system" : "new");
@@ -53,27 +57,33 @@ async function handle({ method, id, params }) {
     reply(id, {});
   } else if (method === "session/cancel") {
     log("cancel");
+    // A busy agy can receive the answer to its MCP call before it handles this cancellation.
+    if (unsent.length) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (process.env.CANCEL_AFTER_ANSWER) await answered;
+    cancelled = true;
     for (const call of unsent.splice(0)) update("tool_call", { toolCallId: `call_${++serial}`, kind: "execute", ...call });
-    if (pendingPrompt !== undefined && !process.env.HOLD_CANCEL) reply(pendingPrompt, { stopReason: "cancelled" });
+    if (pendingPrompt !== undefined && !process.env.HOLD_CANCEL) reply(pendingPrompt, { stopReason: "cancelled", usage: tokens(20, 100, 1) });
   } else if (method === "session/prompt") {
     const input = params.prompt.map((b) => b.text).join("");
     log("prompt");
+    if (params.prompt.some((b) => b.type === "image")) log("image");
+    if (input.includes("already ran")) log("rebuilt");
     if (input.includes("SYNTHETIC_LATE_RESULT")) {
-      if (input.includes("SLOW_TOOL_TEST")) throw new Error("Replayed original task");
+      if (input.includes("SLOW_TOOL_TEST") && !input.includes("already ran")) throw new Error("Replayed original task");
       if (input.includes("SECOND_RESULT")) {
         const results = input.match(/SYNTHETIC_LATE_RESULT|SECOND_RESULT/g);
         if (results.join(",") !== "SYNTHETIC_LATE_RESULT,SECOND_RESULT") throw new Error("Wrong result order");
         log("both-results");
       }
       log("late-result");
+      update("usage_update", { used: 140, size: 1048576 });
       text("continued");
-      reply(id, { stopReason: "end_turn" });
+      reply(id, { stopReason: "end_turn", usage: tokens(30, 100, 10) });
       return;
     }
     if (input.includes("SLOW_TOOL_TEST")) pendingPrompt = id;
     if (Buffer.byteLength(input) > 191000 || input.includes("\uFFFD")) log("truncated");
     if (input.includes("SYSTEM_MARK")) log("duplicated-system");
-    if (params.prompt.some((b) => b.type === "image")) log("image");
     if (input.includes("HANG_TEST")) {
       text("pending");
       return;
@@ -121,8 +131,11 @@ async function handle({ method, id, params }) {
     }
     const metered = input.includes("METER_TOOL_TEST");
     const missing = input.includes("MISSING_USAGE");
+    const used = Number(/USED=(\d+)/.exec(input)?.[1] ?? (metered ? 12156 : 121));
     update("usage_update", { used: 0, size: 1048576 });
-    if (!missing) update("usage_update", { used: metered ? 12156 : 121, size: 1048576 });
+    // agy 1.6.3 adds the running totals of the prompt to every update.
+    const running = input.includes("SLOW_TOOL_TEST") && { _meta: { antigravity: { turnUsage: tokens(20, 100, 1) } } };
+    if (!missing) update("usage_update", { used, size: 1048576, ...running });
     if (input.includes("SERIAL")) {
       // agy sends one MCP call at a time and announces the unsent ones when the prompt is cancelled.
       const call = (path, extra) => ({ status: "failed", name: "call_mcp_tool",
@@ -136,6 +149,8 @@ async function handle({ method, id, params }) {
         call("second.txt"),
       ];
       await mcp("tools/call", { name: "read", arguments: { path: "first.txt" } });
+      // Without a cancellation agy starts the next call, and a paused session has to refuse it.
+      if (!cancelled && !await permission("call_mcp_tool", unsent.pop().rawInput)) log("refused");
       return;
     }
     if (input.includes("PARALLEL")) {
@@ -188,7 +203,8 @@ async function handle({ method, id, params }) {
       if (!await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: args })) {
         text("denied");
       } else {
-        const result = await mcp("tools/call", { name: "read", arguments: args });
+        answered = mcp("tools/call", { name: "read", arguments: args });
+        const result = await answered;
         if (input.includes("SLOW_TOOL_TEST") && result?.isError) return;
         // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
         if (!result && input.includes("WARN_TOOL_TEST")) return;

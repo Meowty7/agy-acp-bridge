@@ -100,9 +100,16 @@ loads the history supplied by OpenCode.
 
 Set `"options": { "native": true, "nativeIdleMinutes": 30 }` to keep
 the process available for half an hour. Use a whole number from 1 to 60. A longer
-timeout keeps more processes in memory. Reordering tools or JSON schema keys preserves
-the session. Changes to tool names, descriptions or schema values start a new session
-on the next user turn.
+timeout keeps more processes in memory, at about 300 MB each. At most three idle
+processes stay open. When a fourth conversation finishes its turn, the plugin closes the
+idle process with the smallest context, which costs least to load again. Deleting a
+conversation closes its process at once.
+
+Reordering tools or JSON schema keys preserves the session. Changes to tool names,
+descriptions or schema values start a new session on the next user turn.
+
+If OpenCode is killed, the private directories of its open sessions stay behind. The
+plugin removes any that are more than a week old when it opens a session.
 
 Title, generation and compaction requests run separately without tools. Parallel calls
 are handed to OpenCode one at a time. HTTP bridge settings for session files, tool-result
@@ -146,29 +153,34 @@ Every read still runs. OpenCode keeps the complete result for display and histor
 Only successful, numbered text reads up to 64 KiB qualify. Errors, images, other
 tools and unfamiliar formats pass through. Each primary prompt starts with a fresh
 index of up to 8,192 lines. Entries expire after five minutes. A new turn, a context
-drop or a deferred tool clears the index. To disable live deduplication, remove
-`nativeReadDedup` or set it to `"off"`.
+drop, a deferred tool or a result over 10,000 bytes clears the index. To disable live
+deduplication, remove `nativeReadDedup` or set it to `"off"`.
 
-Set `"nativeMetrics": true` in the same `options` to log one line to stderr per
-completed ACP turn. It reports the request kind, process reuse, tool count, ACP
-prompt count and elapsed milliseconds including tool waits. With `nativeCompactReads`
-enabled, `repeatedLines` counts matching lines in the summary input, including short
-ranges kept verbatim. `savedBytes` counts the actual reduction before ACP chunking.
-Both counters are zero for other requests. The log omits paths, identifiers and
-message text. Remove the option to disable logging.
+**Metrics.** Set `"nativeMetrics": true` in the same `options` to record one line per
+turn, including titles and summaries. The plugin writes it to stderr and to
+`$XDG_CACHE_HOME/agy-acp-bridge/native/read-metrics.log` (default cache: `~/.cache`).
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `primary`, `compaction`, `title` or `generate`. |
+| `reused`, `rebuilt` | Whether the process was already open, and whether the turn continued from the history after its process was lost. |
+| `tools`, `large` | Tool calls, and results over 10,000 bytes. |
+| `prompts`, `calls` | ACP prompts, and the model calls made to answer them. |
+| `input`, `cached`, `output` | Tokens `agy` reports for the whole turn: new input, cached input and output. |
+| `ms` | Elapsed time, including tool waits. |
+| `repeatedLines`, `savedBytes` | With `nativeCompactReads`, matching lines in the summary input and the bytes removed before ACP chunking. |
+
+`segment=closed` marks a turn that was interrupted or failed. The log omits paths,
+identifiers and message text, and starts over at 1 MiB. Remove the option to disable it.
 
 With live reads enabled, metrics also include `liveReads` and `liveBytes` for
 eligible results, `wouldSaveBytes` for the simulated reduction and `liveSavedBytes`
 for the bytes actually removed. In `observe`, `liveSavedBytes` stays at zero.
-The plugin also writes primary read metrics to
-`$XDG_CACHE_HOME/agy-acp-bridge/native/read-metrics.log` (default cache: `~/.cache`).
-It saves partial counts before a matching native summary (`segment=compaction`),
-when a tool is deferred (`segment=deferred`) or when an unfinished session closes
-(`segment=closed`). A continuing turn reports only the additional counts. Sum
-`liveSavedBytes` and divide by the sum of `liveBytes` for the actual reduction.
-One turn can produce several lines. A tool awaiting its result has no read bytes yet.
-The log starts over at 64 KiB. Byte counts exclude protocol overhead and do not
-measure billed tokens.
+The plugin then saves partial counts before a matching native summary
+(`segment=compaction`) and when a tool is deferred (`segment=deferred`), so one turn can
+produce several lines. Each reports only the additional counts. Sum `liveSavedBytes` and
+divide by the sum of `liveBytes` for the actual reduction. A tool awaiting its result has
+no read bytes yet. Byte counts exclude protocol overhead and do not measure billed tokens.
 
 For a separate summary model limited to this native provider, set
 `"nativeCompactionModel": "gemini-4-hydrogen-low"` in its plugin `options`.
@@ -195,6 +207,12 @@ providers. Remove the override to use each conversation's model for summaries ag
 steps do not invalidate a matching result. The plugin still checks the model, conversation
 history, call ID, tool name and arguments.
 
+`agy` saves tool text or an image over 10 KiB to a file and gives the model only its path,
+which native mode cannot open. The plugin sends results over 10,000 bytes in a new prompt in
+the same ACP session instead, so the model receives them in full. In a test with 90,000 tokens
+of context, that context still came from the cache. The full result then stays in the context
+and counts in every model call until the next summary.
+
 When a tool takes longer than 150 seconds, the plugin stops the ACP
 prompt before the three-minute MCP deadline. OpenCode keeps running the tool. The plugin
 waits up to another 30 minutes for the matching result. It passes the remaining parallel
@@ -203,9 +221,15 @@ that are no longer available. Once the last call finishes, the plugin sends the 
 results in order in a new prompt in the same ACP session, without resubmitting the original task. Interrupting the turn
 discards pending calls and results. In v0.4.0, the pending call expires after three minutes.
 
-An expired or mismatched call can return
-`AGY_BRIDGE: 409`. Check which tools finished before continuing: sending the same task again
-could repeat an edit or command.
+If the process is gone when a result arrives, the plugin opens another one with the history
+from OpenCode and asks the model to continue without repeating finished calls. This happens
+after OpenCode reloads its plugins, or when a tool or permission request outlasts the wait.
+
+A mismatched, repeated or interrupted call returns `AGY_BRIDGE: 409`. Check which tools
+finished before continuing: sending the same task again could repeat an edit or command.
+
+`AGY_BRIDGE: 401` means `agy` is signed out. Run `agy` in a terminal, sign in and send
+your message again.
 
 **Context meter.** OpenCode uses the last measured step to decide when to compact. The
 plugin reports `usage_update.used` for that step, including steps that end in a tool call.

@@ -269,6 +269,110 @@ for (const revoke of [false, true]) {
   });
 }
 
+// agy 1.6.3 hides tool output over 10,240 bytes behind a file path that the native agent cannot open.
+test("a result agy would hide reaches the model in a new prompt of the same session", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  // 3,400 characters, 10,200 bytes.
+  appendResult(req, call, "€".repeat(3400) + "SYNTHETIC_LATE_RESULT");
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.equal(events().filter((e) => e === "init").length, 1);
+  assert.equal(events().filter((e) => e === "prompt").length, 2);
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+  assert.ok(!events().includes("rebuilt"));
+  await assert.rejects(stream(model, req), /409/);
+  req.prompt.push(assistant("continued"), user("next"));
+  assert.equal(text(await stream(model, req)), "two");
+  assert.equal(events().filter((e) => e === "init").length, 1);
+});
+
+test("a large image from a tool reaches the model too", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+  req.prompt.push({ role: "user", content: [{ type: "text", text: "Attached media from tool result:" },
+    { type: "file", mediaType: "image/png", data: "A".repeat(20000) }] });
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.ok(events().includes("image"));
+});
+
+test("a result agy shows in full stays on the original prompt", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "SYNTHETIC_OK".padEnd(10000, "x"));
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.equal(events().filter((e) => e === "prompt").length, 1);
+  assert.ok(!events().includes("cancel"));
+});
+
+for (const calls of ["PARALLEL", "SERIAL"]) {
+  test(`a large first result keeps the remaining parallel calls (${calls})`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    const req = { ...request([user(`${calls} SLOW_TOOL_TEST`)]), tools: [read] };
+    const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, first, "x".repeat(12000) + "SYNTHETIC_LATE_RESULT");
+    const second = (await stream(model, req)).find((p) => p.type === "tool-call");
+    assert.deepEqual(JSON.parse(second.input), { path: "second.txt" });
+    appendResult(req, second, "x".repeat(12000) + "SECOND_RESULT");
+    assert.equal(text(await stream(model, req)), "continued");
+    assert.ok(events().includes("both-results"));
+    assert.equal(events().filter((e) => e === "prompt").length, 2);
+    assert.equal(events().filter((e) => e === "cancel").length, 1);
+  });
+}
+
+test("a pause also works when agy waits for its MCP call before confirming it", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t, { CANCEL_AFTER_ANSWER: "1" });
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "x".repeat(12000) + "SYNTHETIC_LATE_RESULT");
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.equal(events().filter((e) => e === "cancel").length, 1);
+});
+
+test("a large result fails promptly when agy never confirms the pause", { timeout: 6000 }, async (t) => {
+  const { model } = await fixture(t, { HOLD_CANCEL: "1" });
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => schedule(fn, ms === 60000 ? 30 : ms, ...args));
+  appendResult(req, call, "x".repeat(12000));
+  await assert.rejects(stream(model, req), /AGY_BRIDGE: 504/);
+});
+
+for (const lost of ["plugin reload", "process expiry"]) {
+  test(`a tool result continues from the history after a ${lost}`, { timeout: 6000 }, async (t) => {
+    let { model, events, sdk } = await fixture(t, {}, { toolHoldMs: lost === "process expiry" ? 30 : undefined });
+    let expire;
+    const schedule = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+      if (ms === 1800000) expire = fn;
+      return schedule(fn, ms, ...args);
+    });
+    const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    if (lost === "plugin reload") {
+      await sdk.close();
+      ({ model, events, sdk } = await fixture(t));
+    } else {
+      await waitEvent(events, "cancel");
+      expire();
+    }
+    const before = events().filter((e) => e === "prompt").length;
+    appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+    assert.equal(text(await stream(model, req)), "continued");
+    assert.ok(events().includes("rebuilt"));
+    assert.equal(events().filter((e) => e === "prompt").length, before + 1);
+    await assert.rejects(stream(model, req), /409/);
+    req.prompt.push(assistant("continued"), user("next"));
+    assert.equal(text(await stream(model, req)), "two");
+    assert.equal(events().filter((e) => e === "rebuilt").length, 1);
+  });
+}
+
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
   const usages = [];
@@ -390,6 +494,12 @@ for (const [mode, code] of [["DENY", 403], ["LATE", 401], ["MULTILINE", 400], ["
     assert.equal(events().filter((e) => e === "prompt").length, 1);
   });
 }
+test("a signed-out agy asks the user to sign in", { timeout: 6000 }, async (t) => {
+  const { model } = await fixture(t, { SIGNED_OUT: "1" });
+  await assert.rejects(stream(model, request([user("FIRST_TEST")])),
+    { message: "AGY_BRIDGE: 401 Sign in to Antigravity again: run agy in a terminal." });
+});
+
 test("an exhausted quota fails the turn and reports when it resets", { timeout: 6000 }, async (t) => {
   const { model, events } = await fixture(t);
   await assert.rejects(stream(model, request([user("QUOTA_TEST")])),
@@ -449,10 +559,13 @@ test("native context priming preserves UTF-8, drops intermediate output and send
 test("a tool boundary flushes user-visible warnings, and abort while parked cancels once", async (t) => {
   const { model, events, sdk } = await fixture(t);
   const ctl = new AbortController();
-  const parts = await stream(model, { ...request([user("WARN_TOOL_TEST")]), tools: [read], abortSignal: ctl.signal });
+  const req = { ...request([user("WARN_TOOL_TEST")]), tools: [read] };
+  const parts = await stream(model, { ...req, abortSignal: ctl.signal });
   assert.equal(text(parts), "⚠ careful");
   ctl.abort();
   await waitEvent(events, "cancel");
+  appendResult(req, parts.find((p) => p.type === "tool-call"), "SYNTHETIC_LATE_RESULT");
+  await assert.rejects(stream(model, req), /409/);
   await sdk.close();
   assert.equal(events().filter((e) => e === "cancel").length, 1);
   assert.ok(!events().includes("tool-result"));
@@ -508,6 +621,88 @@ test("aborting an active stream does not cancel the following turn", async (t) =
   assert.equal(text(await stream(model, request([user("next")]))), "two");
   await sdk.close();
   assert.equal(events().filter((e) => e === "cancel").length, 1);
+});
+
+const session = (id, prompt) =>
+  ({ ...request(prompt), headers: { ...request([]).headers, "x-opencode-session-id": id } });
+
+test("titles and summaries do not count towards the idle limit", async (t) => {
+  const { model, events } = await fixture(t);
+  for (const id of ["a", "b", "c"]) await stream(model, session(id, [user("next")]));
+  for (const kind of ["title", "compaction"]) await stream(model, request([user("next")], kind));
+  for (const id of ["a", "b", "c"]) await stream(model, session(id, [user("next"), assistant("two"), user("next")]));
+  assert.equal(events().filter((e) => e === "init").length, 5);
+});
+
+test("a fourth idle conversation closes the one that costs least to reload", async (t) => {
+  const { model, events } = await fixture(t);
+  const inits = () => events().filter((e) => e === "init").length;
+  const first = (used) => user(`USED=${used}`);
+  const sizes = { a: 500, b: 100, c: 300, d: 50 };
+  for (const [id, used] of Object.entries(sizes)) await stream(model, session(id, [first(used)]));
+  assert.equal(inits(), 4);
+  // "d" is the smallest, but it has just been used.
+  for (const id of ["a", "c", "d"]) await stream(model, session(id, [first(sizes[id]), assistant("two"), user("next")]));
+  assert.equal(inits(), 4);
+  await stream(model, session("b", [first(sizes.b), assistant("two"), user("next")]));
+  assert.equal(inits(), 5);
+});
+
+test("the idle limit never closes a conversation that is waiting for a tool", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...session("waiting", [user("TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  for (const id of ["a", "b", "c", "d"]) await stream(model, session(id, [user("USED=900")]));
+  appendResult(req, call, "SYNTHETIC_OK");
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.ok(!events().includes("rebuilt"));
+});
+
+test("a deleted conversation closes its idle process", async (t) => {
+  const { model, events, sdk } = await fixture(t);
+  await stream(model, request([user("FIRST_TEST")]));
+  sdk.forget("another");
+  sdk.forget("session-1");
+  await stream(model, request([user("FIRST_TEST"), assistant("one"), user("next")]));
+  assert.equal(events().filter((e) => e === "init").length, 2);
+});
+
+test("opening a session removes only stale private directories and keeps live ones recent", async (t) => {
+  const { model, dir } = await fixture(t);
+  const names = ["TMPDIR", "TEMP", "TMP"];
+  const saved = names.map((name) => process.env[name]);
+  t.after(() => names.forEach((name, i) => {
+    if (saved[i] === undefined) delete process.env[name];
+    else process.env[name] = saved[i];
+  }));
+  const tmp = path.join(dir, "t");
+  for (const name of names) process.env[name] = tmp;
+  const root = path.join(dir, "agy-acp-bridge", "native");
+  const schemas = path.join(dir, ".gemini", "antigravity-cli", "mcp");
+  const stale = new Date(Date.now() - 8 * 86400000);
+  const make = (parent, name, { old = true, signed = false } = {}) => {
+    const full = path.join(parent, name);
+    fs.mkdirSync(full, { recursive: true });
+    if (signed) {
+      fs.mkdirSync(path.join(full, ".agents", "agents"), { recursive: true });
+      fs.writeFileSync(path.join(full, ".agents", "agents", "agy-acp-bridge-lean.md"), "");
+    }
+    if (old) fs.utimesSync(full, stale, stale);
+    return full;
+  };
+  const removed = [make(tmp, "agn-aaaaaa", { signed: true }), make(root, "session-aaaaaa"), make(schemas, "agynative0123456789ab")];
+  const kept = [make(tmp, "agn-bbbbbb"), make(tmp, "agn-cccccc", { signed: true, old: false }), make(tmp, "unrelated", { signed: true }),
+    make(root, "session-cccccc", { old: false }), make(root, "other"),
+    make(schemas, "agynativeba9876543210", { old: false }), make(schemas, "opencode")];
+  assert.equal(text(await stream(model, request([user("FIRST_TEST")]))), "one");
+  assert.deepEqual(removed.filter((p) => fs.existsSync(p)), []);
+  assert.deepEqual(kept.filter((p) => !fs.existsSync(p)), []);
+  const live = [tmp, root].flatMap((parent) => fs.readdirSync(parent).map((name) => path.join(parent, name)))
+    .filter((p) => !kept.includes(p));
+  assert.equal(live.length, 2);
+  for (const p of live) fs.utimesSync(p, stale, stale);
+  assert.equal(text(await stream(model, request([user("FIRST_TEST"), assistant("one"), user("next")]))), "two");
+  for (const p of live) assert.ok(Date.now() - fs.statSync(p).mtimeMs < 60000, p);
 });
 
 const line = (n, variant = 0) =>
@@ -572,10 +767,33 @@ test("nativeMetrics reports only aggregate turn and compaction counters", async 
   await stream(model, { ...request(readHistory(overlaps), "compaction"), tools: [read] });
   assert.equal(lines.length, 3);
   for (const line of lines) {
-    assert.match(line, /^agy-acp-bridge: native kind=(primary|compaction) reused=(true|false) tools=\d+ prompts=\d+ repeatedLines=\d+ savedBytes=\d+ ms=\d+$/);
+    assert.match(line, /^agy-acp-bridge: native kind=(primary|compaction) reused=(true|false) tools=\d+ prompts=\d+ repeatedLines=\d+ savedBytes=\d+ ms=\d+ calls=\d+ input=\d+ cached=\d+ output=\d+ large=0 rebuilt=false$/);
   }
-  assert.match(lines[1], /reused=true tools=2 prompts=1/);
+  assert.match(lines[1], /reused=true tools=2 prompts=1 .* calls=3 input=16397 cached=20091 output=246 /);
   assert.match(lines[2], /kind=compaction reused=false tools=0 prompts=1 repeatedLines=702 savedBytes=[1-9]\d+/);
+});
+
+test("nativeMetrics keeps one line per turn across a large result, a rebuild and an interruption", { timeout: 6000 }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const large = await fixture(t, {}, { nativeMetrics: true });
+  const log = ({ dir }) => fs.readFileSync(path.join(dir, "agy-acp-bridge", "native", "read-metrics.log"), "utf8").trim().split("\n");
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(large.model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "x".repeat(12000) + "SYNTHETIC_LATE_RESULT");
+  await stream(large.model, req);
+  assert.equal(log(large).length, 1);
+  assert.match(log(large)[0], /reused=false tools=1 prompts=2 .* calls=2 input=50 cached=200 output=11 large=1 rebuilt=false$/);
+
+  const reloaded = await fixture(t, {}, { nativeMetrics: true });
+  await stream(reloaded.model, req);
+  assert.match(log(reloaded)[0], /tools=0 prompts=1 .* calls=1 input=30 cached=100 output=10 large=0 rebuilt=true$/);
+
+  const stopped = await fixture(t, {}, { nativeMetrics: true });
+  await stream(stopped.model, { ...request([user("SLOW_TOOL_TEST")]), tools: [read] });
+  stopped.sdk.interrupt("session-1", Date.now());
+  await stopped.sdk.close();
+  assert.equal(log(stopped).length, 1);
+  assert.match(log(stopped)[0], /tools=1 prompts=1 .* calls=1 input=20 cached=100 output=1 large=0 rebuilt=false segment=closed$/);
 });
 
 for (const [mode, drop] of [[undefined], ["off"], ["observe"], ["adaptive"], ["adaptive", 500], ["adaptive", 0]]) {
@@ -606,8 +824,7 @@ for (const [mode, drop] of [[undefined], ["off"], ["observe"], ["adaptive"], ["a
     assert.equal(events().filter((v) => v === "init").length, 1);
     assert.equal(logs.length, 2);
     const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
-    if (!mode || mode === "off") assert.equal(fs.existsSync(file), false);
-    else assert.deepEqual(fs.readFileSync(file, "utf8").trim().split("\n"), logs);
+    assert.deepEqual(fs.readFileSync(file, "utf8").trim().split("\n"), logs);
     for (const line of logs) {
       assert.doesNotMatch(line, /private|sample\.txt|session-1|NEW_LINE/);
       if (!mode || mode === "off") assert.doesNotMatch(line, /dedup=/);
@@ -637,20 +854,21 @@ for (const mode of ["observe", "adaptive"]) {
     const { model, events, dir, sdk } = await fixture(t, {}, { nativeReadDedup: mode, nativeMetrics: true });
     t.mock.method(console, "error", () => {});
     const file = path.join(dir, "agy-acp-bridge", "native", "read-metrics.log");
+    const primary = () => fs.readFileSync(file, "utf8").trim().split("\n").filter((entry) => entry.includes("kind=primary"));
     const req = await pendingReads(model);
     const summary = request([user("summary")], "compaction");
     await stream(model, { ...summary, headers: { ...summary.headers, "x-agy-session-id": "another" } });
-    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual(primary(), []);
     await stream(model, summary);
-    const first = fs.readFileSync(file, "utf8");
+    const [first] = primary();
     assert.match(first, /kind=primary .*tools=3 prompts=1 .*liveReads=2 .*wouldSaveBytes=[1-9]\d+ .*segment=compaction/);
     assert.match(first, mode === "adaptive" ? /liveSavedBytes=[1-9]\d+/ : /liveSavedBytes=0/);
     await stream(model, summary);
-    assert.equal(fs.readFileSync(file, "utf8"), first);
+    assert.deepEqual(primary(), [first]);
     assert.equal(text(await stream(model, req)), "done");
     assert.equal(events().filter((s) => s === "reference").length, mode === "adaptive" ? 1 : 0);
     await sdk.close();
-    const lines = fs.readFileSync(file, "utf8").trim().split("\n");
+    const lines = primary();
     assert.equal(lines.length, 2);
     assert.match(lines[1], /tools=0 prompts=0 .*liveReads=1 .*wouldSaveBytes=0 liveSavedBytes=0/);
   });
@@ -697,9 +915,12 @@ test("live read metrics are bounded and a cache failure leaves the turn successf
   const root = path.join(dir, "agy-acp-bridge", "native");
   fs.mkdirSync(root, { recursive: true });
   const file = path.join(root, "read-metrics.log");
-  fs.writeFileSync(file, "x".repeat(65535));
+  fs.writeFileSync(file, "x".repeat(100000) + "\n");
   assert.equal(text(await stream(model, request([user("FIRST_TEST")]))), "one");
-  assert.equal(fs.readFileSync(file, "utf8"), logs[0] + "\n");
+  assert.ok(fs.readFileSync(file, "utf8").endsWith("x\n" + logs[0] + "\n"));
+  fs.writeFileSync(file, "x".repeat(1048575));
+  assert.equal(text(await stream(model, request([user("FIRST_TEST"), assistant("one"), user("next")]))), "two");
+  assert.equal(fs.readFileSync(file, "utf8"), logs[1] + "\n");
   fs.unlinkSync(file);
   fs.mkdirSync(file);
   assert.equal(text(await stream(model, request([user("another")]))), "two");

@@ -9,6 +9,18 @@ const safeError = (err) => err instanceof BridgeError || err?.name === "AbortErr
 const toolCall = (toolName, args) =>
   ({ type: "tool-call", toolName, toolCallId: randomUUID(), input: JSON.stringify(args) });
 const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const noTokens = () => ({ inputTokens: 0, cachedReadTokens: 0, outputTokens: 0 });
+const noCounts = () => ({ tools: 0, large: 0, calls: 0, ...noTokens() });
+
+// agy saves text or an image over 10,240 bytes to a file and gives the model only its path,
+// which the native agent has no tool to open. Leave room for the separators between blocks.
+const maxResultBytes = 10000;
+const resultBytes = ({ content }) => content.reduce((n, part) => n + Buffer.byteLength(part.text ?? part.data), 0);
+
+const paused = { isError: true, content: [{ type: "text", text: "Prompt paused awaiting OpenCode." }] };
+
+// Each idle process holds about 300 MB.
+const maxIdle = 3;
 
 // agy reports API retries in the text stream. Never publish the diagnostic body.
 class Warnings {
@@ -120,6 +132,7 @@ class Step {
 class Session {
   queue = [];
   pendingDeltas = [];
+  counts = noCounts();
 
   constructor(config, input, release) {
     this.release = release;
@@ -142,6 +155,10 @@ class Session {
     });
   }
 
+  get idle() {
+    return !this.step && !this.parked;
+  }
+
   timeout(ms, action = () => this.close(new BridgeError(504, "ACP timeout"))) {
     clearTimeout(this.timer);
     this.timer = setTimeout(action, ms);
@@ -155,7 +172,7 @@ class Session {
     this.parkedError = safeError(error);
     this.running = false;
     this.timeout(1800000);
-    this.releaseCalls();
+    this.detachCalls()();
     this.queue.length = 1;
     this.pendingDeltas.length = 0;
     this.deferred = undefined;
@@ -178,12 +195,17 @@ class Session {
   }
 
   call({ name, args, signal }) {
-    if (this.closed || !this.running || this.priming) {
+    if (this.closed || this.priming || !(this.running || this.deferred)) {
       return { isError: true, content: [{ type: "text", text: "Tools unavailable" }] };
     }
     const call = toolCall(name, args);
+    // A parallel call can arrive while the prompt is pausing.
+    if (this.deferred) {
+      this.queue.push({ call });
+      return paused;
+    }
     return new Promise((resolve, reject) => {
-      const cancel = () => this.close(aborted());
+      const cancel = () => { if (!this.deferred) this.close(aborted()); };
       signal.addEventListener("abort", cancel, { once: true });
       this.queue.push({ call, known: this.reads?.sequence, deadline: Date.now() + this.toolHoldMs, reject, resolve: (result) => {
         signal.removeEventListener("abort", cancel);
@@ -197,31 +219,33 @@ class Session {
     if (!this.step || !this.queue.length) return;
     this.warnings.read("", "tool");
     this.hasTools = true;
-    this.toolCount++;
+    this.counts.tools++;
     this.step.finish("tool-calls", this.usage(), this.queue[0].call);
     this.parked = this.step;
     this.step = undefined;
     if (!this.deferred) this.timeout(this.queue[0].deadline - Date.now(), () => this.deferTool());
   }
 
-  // agy drops MCP calls after three minutes. End just the ACP prompt before
-  // that deadline; OpenCode still owns the running tool and its eventual result.
+  // agy drops MCP calls after three minutes and hides large results. End just the ACP
+  // prompt; OpenCode still owns the running tool and its eventual result.
   deferTool() {
     this.running = false;
     this.report("deferred");
     this.reads = undefined;
     this.deferred = { done: this.pendingPrompt, messages: [] };
     this.timeout(1800000);
+    const release = this.detachCalls();
     this.acp.cancelPrompt();
-    this.releaseCalls();
+    // An earlier answer would let agy start the next parallel call before it stops, and lose it.
+    this.pendingPrompt.then(release, release);
+    setTimeout(release, 1000).unref();
   }
 
-  // Release MCP before its deadline. OpenCode still needs every queued call in order.
-  releaseCalls() {
-    this.queue = this.queue.map((item) => {
-      item.resolve?.({ isError: true, content: [{ type: "text", text: "Prompt paused awaiting OpenCode." }] });
-      return { call: item.call };
-    });
+  // OpenCode still needs every queued call in order once MCP lets go of them.
+  detachCalls() {
+    const held = this.queue;
+    this.queue = held.map(({ call }) => ({ call }));
+    return () => { for (const item of held) item.resolve?.(paused); };
   }
 
   // agy sends MCP calls one at a time. When the prompt is cancelled, it announces the
@@ -286,7 +310,12 @@ class Session {
     if (update.sessionUpdate === "usage_update" && tokenCount(update.used) !== undefined) {
       // Zero can be a placeholder. Invalidate references without reporting an empty context.
       if (update.used === 0 || update.used < (this.used ?? this.previousUsed)) this.reads?.reset();
-      if (update.used > 0) this.used = update.used;
+      if (update.used > 0) {
+        this.used = update.used;
+        // agy sends one of these for each model call.
+        this.counts.calls++;
+        this.countTokens(update._meta?.antigravity?.turnUsage);
+      }
     }
     if (!text) return;
     if (update.sessionUpdate === "agent_message_chunk") this.warnings.read(text);
@@ -300,24 +329,38 @@ class Session {
     else this.pendingDeltas.push({ type, text });
   }
 
+  // The totals agy reports restart with each ACP prompt. Add only what is new.
+  countTokens(totals) {
+    for (const key in this.counted) {
+      const added = Math.max(0, (tokenCount(totals?.[key]) ?? 0) - this.counted[key]);
+      this.counted[key] += added;
+      this.counts[key] += added;
+    }
+  }
+
   report(segment) {
     if (!this.metrics || !this.measurement) return;
-    if (segment && (!this.reads || (!this.toolCount && !this.reads.liveReads))) return;
-    const { kind, reused, prompts, started, summary } = this.measurement;
+    const { tools, large, calls, inputTokens, cachedReadTokens, outputTokens } = this.counts;
+    // Only the live read index ends before its turn does. Other counts wait for the final line.
+    if (segment && segment !== "closed" && !this.reads) return;
+    if (segment && !tools && !calls && !this.reads?.liveReads) return;
+    const { kind, reused, rebuilt, prompts, started, summary } = this.measurement;
     const now = Date.now();
-    const line = `agy-acp-bridge: native kind=${kind} reused=${reused} tools=${this.toolCount}` +
+    const line = `agy-acp-bridge: native kind=${kind} reused=${reused} tools=${tools}` +
       ` prompts=${prompts} repeatedLines=${summary?.repeatedLines ?? 0} savedBytes=${summary?.savedBytes ?? 0}` +
-      ` ms=${now - started}${this.reads?.takeMetrics() ?? ""}${segment ? ` segment=${segment}` : ""}`;
+      ` ms=${now - started} calls=${calls} input=${inputTokens} cached=${cachedReadTokens} output=${outputTokens}` +
+      ` large=${large} rebuilt=${rebuilt}${this.reads?.takeMetrics() ?? ""}${segment ? ` segment=${segment}` : ""}`;
     console.error(line);
-    if (this.reads) recordReadMetrics(this.acp.cwd, line);
+    recordReadMetrics(this.acp.cwd, line);
     // A background summary can leave the primary prompt running. Keep its read index.
-    this.toolCount = 0;
-    this.measurement = segment === "compaction" ? { kind, reused, prompts: 0, started: now } : undefined;
+    this.counts = noCounts();
+    this.measurement = segment === "compaction" ? { kind, reused, rebuilt, prompts: 0, started: now } : undefined;
   }
 
   async start(step, input, messages, result) {
     this.started = Date.now();
     this.step = step;
+    this.acp.refresh();
     this.history = { length: input.messages.length, history: digest(input.messages) };
     if (result) {
       this.parked.detach();
@@ -325,6 +368,7 @@ class Session {
       this.timeout(1800000);
       for (const { type, text } of this.pendingDeltas) step.delta(type, text);
       this.pendingDeltas.length = 0;
+      if (resultBytes(result) > maxResultBytes) this.counts.large++;
       if (!this.deferred) {
         const { call, known } = this.queue[0];
         if (this.reads && call.toolName === "read") {
@@ -332,13 +376,19 @@ class Session {
           if (output.type === "text" || output.type === "content") result = this.reads.apply(call, result, known);
           else this.reads.reset();
         }
-        this.queue.shift().resolve(result);
-        if (input.config !== this.config) this.restrictTools(input.tools);
-        this.offer();
-        return;
+        if (resultBytes(result) <= maxResultBytes) {
+          this.queue.shift().resolve(result);
+          if (input.config !== this.config) this.restrictTools(input.tools);
+          this.offer();
+          return;
+        }
+        this.deferTool();
       }
+      // agy confirms a cancelled prompt at once, and the user is waiting for this step.
+      this.timeout(60000);
       await this.deferred.done;
       if (this.closed) return;
+      this.timeout(1800000);
       this.warnings.read("", "end");
       const { call } = this.queue.shift();
       const status = result.isError ? "failed or was denied" : "finished";
@@ -355,7 +405,6 @@ class Session {
     }
     const reused = Boolean(this.acp.id);
     const started = this.started;
-    this.toolCount = 0;
     if (!reused) {
       this.timeout(60000);
       await this.acp.open(input.modelId, input.system, input.tools);
@@ -366,18 +415,22 @@ class Session {
     this.reads = this.key && this.readDedup !== "off" ? new LiveReads(this.readDedup) : undefined;
     if (this.metrics) {
       const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
-      this.measurement = { kind, reused, prompts: turns.length, started, summary: reads };
+      // A deferred tool continues its turn in another prompt.
+      this.measurement ??= { kind, reused, rebuilt: !reused && this.rebuilt === true, prompts: 0, started, summary: reads };
+      this.measurement.prompts += turns.length;
     }
     this.running = true;
     for (const prompt of turns) {
       this.priming = prompt !== turns.at(-1);
       this.used = undefined;
+      this.counted = noTokens();
       this.hasTools = false;
       this.warnings = new Warnings((type, text) => this.delta(type, text));
       this.timeout(1800000);
       this.pendingPrompt = this.acp.rpc("session/prompt", { sessionId: this.acp.id, prompt });
       const result = await this.pendingPrompt;
       this.pendingPrompt = undefined;
+      this.countTokens(result.usage);
       if (this.closed || this.deferred) return;
       this.warnings.read("", "end");
       if (!["end_turn", "max_tokens"].includes(result.stopReason) || this.queue.length) throw new BridgeError();
@@ -419,7 +472,23 @@ export function createNative(config = {}) {
   config = { ...config, nativeIdleMinutes, nativeReadDedup };
   const sessions = new Map();
   const closing = new Set();
+  const spent = new Map(); // the last call of each conversation whose result was used or discarded
   let disposed = false;
+
+  // An interrupted turn must not start again from the history when its tool finishes late.
+  function discard(session, error) {
+    const call = session.queue[0]?.call;
+    if (call) spent.set(session.key, call.toolCallId);
+    return session.close(error);
+  }
+
+  // Reloading a conversation costs its whole context, so close the smallest one first.
+  function limitIdle(latest) {
+    const idle = [...sessions.values()].filter((session) => session.key && session.idle);
+    const others = idle.filter((session) => session !== latest)
+      .sort((a, b) => (a.previousUsed ?? 0) - (b.previousUsed ?? 0));
+    for (const session of others.slice(0, Math.max(0, idle.length - maxIdle))) session.close();
+  }
 
   function acquire(input) {
     if (input.kind === "compaction") sessions.get(input.sessionID)?.report("compaction");
@@ -427,22 +496,31 @@ export function createNative(config = {}) {
     const previous = sessions.get(key);
     if (previous?.step) throw new BridgeError(409, "Session already active");
     const index = resultIndex(input.messages);
-    if (input.key && index >= 0) {
-      const pending = previous?.queue[0];
-      if (!pending) throw new BridgeError(409, "Expired tool call");
+    const pending = previous?.queue[0];
+    const answering = input.key && index >= 0;
+    let { messages } = input;
+    if (answering && pending) {
       // Hooks may update system reminders or tool descriptions on every step.
       // Match the pending call itself; the full config governs reuse between prompts.
       if (previous.modelId !== input.modelId) throw new BridgeError(409, "Tool call model changed");
-      const result = toolResult(input.messages, index, pending.call, previous.history);
+      const result = toolResult(messages, index, pending.call, previous.history);
+      spent.set(key, pending.call.toolCallId);
       if (previous.parkedError) {
         previous.close();
         throw previous.parkedError;
       }
       return { session: previous, result };
     }
-    if (previous && previous.config === input.config && !previous.parked) {
-      const messages = continuation(previous.history, input.messages);
-      if (messages) return { session: previous, messages };
+    if (answering) {
+      // No process holds this call after a plugin reload or a long wait. The history has its result.
+      const id = messages[index].content[0]?.toolCallId;
+      if (spent.get(key) === id) throw new BridgeError(409, "Expired tool call");
+      spent.set(key, id);
+      messages = [...messages, { role: "user", content: [{ type: "text", text:
+        "The calls above already ran. Continue the task from the last result without repeating them." }] }];
+    } else if (previous && previous.config === input.config && !previous.parked) {
+      const next = continuation(previous.history, messages);
+      if (next) return { session: previous, messages: next };
     }
     previous?.close();
     const session = new Session(config, input, (done) => {
@@ -450,14 +528,19 @@ export function createNative(config = {}) {
       closing.add(done);
       done.then(() => closing.delete(done), () => closing.delete(done));
     });
+    session.rebuilt = answering;
     sessions.set(key, session);
-    return { session, messages: input.messages };
+    return { session, messages };
   }
 
   return {
     interrupt(key, created) {
       const session = sessions.get(key);
-      if (session?.parked && created >= session.started) session.close();
+      if (session?.parked && created >= session.started) discard(session);
+    },
+    forget(key) {
+      sessions.get(key)?.close();
+      spent.delete(key);
     },
     languageModel(modelId) {
       return {
@@ -470,11 +553,12 @@ export function createNative(config = {}) {
           let step;
           return { stream: new ReadableStream({
             start(controller) {
-              step = new Step(controller, options.abortSignal, (error) => session.close(error));
-              session.start(step, input, messages, result).catch((error) => session.fail(error));
+              step = new Step(controller, options.abortSignal, (error) => discard(session, error));
+              session.start(step, input, messages, result)
+                .then(() => limitIdle(session), (error) => session.fail(error));
             },
             cancel() {
-              if (session.step === step || session.parked === step) return session.close();
+              if (session.step === step || session.parked === step) return discard(session);
             },
           }) };
         },
