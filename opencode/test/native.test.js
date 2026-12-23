@@ -476,6 +476,103 @@ test("a lost process also gets the step limit, and later messages reuse the new 
   assert.equal(inits(events), 1);
 });
 
+// During a turn OpenCode puts new messages, background results and system updates after the tool result, as user messages.
+const arrived = user("MID_TURN_MESSAGE");
+const arrivals = (events) => events().filter((e) => e.includes("MID_TURN"));
+
+for (const [size, value] of [["small", "SYNTHETIC_LATE_RESULT"], ["large", "x".repeat(12000) + "SYNTHETIC_LATE_RESULT"]]) {
+  test(`a message that arrives with a ${size} result keeps the session, and the next turn reuses it`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, call, value);
+    req.prompt.push(arrived);
+    assert.equal(text(await stream(model, req)), "continued");
+    assert.deepEqual(arrivals(events), ["LATE_RESULT MID_TURN"]);
+    req.prompt.push(assistant("continued"), user("next"));
+    assert.equal(text(await stream(model, req)), "two");
+    assert.equal(prompts(events), 3);
+    assert.equal(inits(events), 1);
+  });
+}
+
+for (const calls of ["PARALLEL", "SERIAL"]) {
+  test(`a message that arrives between parallel calls follows all their results (${calls})`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    const req = { ...request([user(`${calls} SLOW_TOOL_TEST`)]), tools: [read] };
+    const image = { type: "file", mediaType: "image/png", data: "AQ==" };
+    const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, first, "SYNTHETIC_LATE_RESULT");
+    req.prompt.push({ role: "user", content: [{ type: "text", text: "Attached media from tool result:" }, image] },
+      { role: "user", content: [...arrived.content, image] });
+    const second = (await stream(model, req)).find((p) => p.type === "tool-call");
+    assert.deepEqual(JSON.parse(second.input), { path: "second.txt" });
+    appendResult(req, second, "SECOND_RESULT");
+    assert.equal(text(await stream(model, req)), "continued");
+    assert.deepEqual(arrivals(events), ["LATE_RESULT IMAGE SECOND_RESULT MID_TURN IMAGE"]);
+    assert.equal(prompts(events), 2);
+    assert.equal(inits(events), 1);
+  });
+}
+
+test("a message that arrives at the step limit reaches the same session with it", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+  req.prompt.push(arrived);
+  assert.equal(text(await stream(model, { ...req, prompt: [...req.prompt, lastStep()] })), "continued");
+  assert.deepEqual(arrivals(events), ["LATE_RESULT MID_TURN"]);
+  assert.ok(events().includes("last-step"));
+  assert.equal(inits(events), 1);
+});
+
+// The history holds the result and the message, so the turn can go on without the open session.
+for (const [reason, change] of Object.entries({
+  "its process is gone": ({ sdk }) => sdk.forget("session-1"),
+  "the user interrupted the tool": ({ sdk }) => sdk.interrupt("session-1", Date.now()),
+  "the history changed": ({ req }) => { req.prompt[1] = user("TOOL_TEST edited"); },
+  "the model changed": ({ req }) => { req.headers["X-Agy-Effort"] = "high"; },
+})) {
+  test(`a message continues from the history when ${reason}`, { timeout: 6000 }, async (t) => {
+    const { model, events, sdk } = await fixture(t);
+    const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    change({ req, sdk });
+    appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+    req.prompt.push(arrived);
+    assert.equal(text(await stream(model, req)), "continued");
+    assert.deepEqual(arrivals(events), ["LATE_RESULT MID_TURN"]);
+    assert.equal(inits(events), 2);
+  });
+}
+
+test("a message continues from the history when agy failed while the tool ran", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("PARALLEL PARKED_ERROR")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  await waitEvent(events, "cancel");
+  appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+  req.prompt.push(arrived);
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.equal(inits(events), 2);
+});
+
+test("a step that fails while taking a message can be retried", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+  req.prompt.push(arrived);
+  // Here the simulated agy never confirms the pause.
+  const schedule = globalThis.setTimeout;
+  const { mock } = t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => schedule(fn, ms === 60000 ? 30 : ms, ...args));
+  await assert.rejects(stream(model, req), /AGY_BRIDGE: 504/);
+  mock.restore();
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.equal(inits(events), 2);
+});
+
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
   const usages = [];

@@ -226,6 +226,10 @@ that are no longer available. Once the last call finishes, the plugin sends the 
 results in order in a new prompt in the same ACP session, without resubmitting the original task. Interrupting the turn
 discards pending calls and results. In v0.4.0, the pending call expires after three minutes.
 
+A message sent during a turn, a background result or a system update reaches the model with the
+next tool result. The plugin sends them in a new prompt in the same ACP session, after the
+results of any parallel calls still pending. The conversation stays in the cache.
+
 If the process is gone when a result arrives, the plugin opens another one with the history
 from OpenCode and asks the model to continue without repeating finished calls. This happens
 after OpenCode reloads its plugins, or when a tool or permission request outlasts the wait.

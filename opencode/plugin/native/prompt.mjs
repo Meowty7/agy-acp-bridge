@@ -38,12 +38,15 @@ function outputBlocks(output) {
   return [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }];
 }
 
-export function resultIndex(messages) {
-  const last = messages.at(-1);
-  const media = last?.role === "user" && last.content[0]?.text === "Attached media from tool result:" &&
-    last.content[1]?.type === "file";
-  const index = messages.length - (media ? 2 : 1);
-  return messages[index]?.role === "tool" ? index : -1;
+// The last tool result with its media, and what arrived while the tool ran: messages, background
+// results and system updates. OpenCode sends everything after the result as user messages.
+export function lastResult(messages) {
+  const index = messages.findLastIndex((m) => m.role !== "user");
+  if (messages[index]?.role !== "tool") return;
+  const content = messages[index + 1]?.content ?? [];
+  const media = content[0]?.text === "Attached media from tool result:" && content[1]?.type === "file";
+  const end = index + (media ? 2 : 1);
+  return { index, result: messages.slice(index, end), arrived: messages.slice(end) };
 }
 
 function parsedInput(input) {
@@ -51,10 +54,9 @@ function parsedInput(input) {
   try { return JSON.parse(input); } catch { return; }
 }
 
-export function toolResult(messages, index, call, previous) {
-  const result = messages[index];
+export function toolResult(messages, { index, result: [result, media] }, call, previous) {
   const assistant = messages[index - 1];
-  const part = result?.content[0];
+  const part = result.content[0];
   const calls = assistant?.content.filter((p) => p.type === "tool-call") ?? [];
   if (index !== previous.length + 1 || digest(messages.slice(0, previous.length)) !== previous.history ||
       result.content.length !== 1 || part?.type !== "tool-result" ||
@@ -65,7 +67,7 @@ export function toolResult(messages, index, call, previous) {
     throw new BridgeError(409, "Unmatched tool result");
   }
   const content = outputBlocks(part.output);
-  if (index < messages.length - 1) content.push(...messages.at(-1).content.slice(1).map(image));
+  if (media) content.push(...media.content.slice(1).map(image));
   return { content, isError: /^(error-|execution-denied)/.test(part.output.type) };
 }
 
@@ -96,6 +98,7 @@ export function request(modelId, options, config = {}) {
   let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
   const lastStep = key ? takeLastStep(messages) : undefined;
+  const last = key ? lastResult(messages) : undefined;
   const choice = options.toolChoice;
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
@@ -111,7 +114,8 @@ export function request(modelId, options, config = {}) {
   }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { modelId, kind, key, sessionID, system, messages, lastStep, tools, config: digest([modelId, system, catalog], sortedKeys) };
+  return { modelId, kind, key, sessionID, system, messages, last, lastStep, tools,
+    config: digest([modelId, system, catalog], sortedKeys) };
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.

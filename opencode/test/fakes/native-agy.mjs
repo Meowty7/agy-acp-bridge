@@ -72,6 +72,10 @@ async function handle({ method, id, params }) {
     log("prompt");
     if (params.prompt.some((b) => b.type === "image")) log("image");
     if (input.includes("already ran")) log("rebuilt");
+    if (input.includes("MID_TURN")) {
+      const blocks = params.prompt.map((b) => b.text ?? "IMAGE").join("");
+      log(blocks.match(/LATE_RESULT|SECOND_RESULT|IMAGE|MID_TURN/g).join(" "));
+    }
     logLastStep(input);
     if (input.includes("did not run")) log("skipped");
     if (input.includes("SYNTHETIC_LATE_RESULT")) {

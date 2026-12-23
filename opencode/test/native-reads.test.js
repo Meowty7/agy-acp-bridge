@@ -35,11 +35,11 @@ test("binary history compares the actual image bytes across V3 representations",
 });
 
 test("JSON null is preserved in tool results and history", async () => {
-  const { digest, toolResult } = await native;
+  const { digest, lastResult, toolResult } = await native;
   const messages = read("a", "");
   messages[1].content[0].output = { type: "json", value: null };
   const call = { ...messages[0].content[0], input: JSON.stringify(messages[0].content[0].input) };
-  const result = toolResult(messages, 1, call, { length: 0, history: digest([]) });
+  const result = toolResult(messages, lastResult(messages), call, { length: 0, history: digest([]) });
   assert.deepEqual(result, { isError: false, content: [{ type: "text", text: "null" }] });
   assert.match((await render(messages)).text, /read:\nnull$/);
 });
@@ -53,16 +53,16 @@ test("serialized tool arguments render once", async () => {
 });
 
 test("serialized tool arguments compare by value", async () => {
-  const { digest, toolResult } = await native;
+  const { digest, lastResult, toolResult } = await native;
   const messages = read("a", "ok");
   const previous = { length: 0, history: digest([]) };
   const part = messages[0].content[0];
   const call = { ...part, input: JSON.stringify(part.input) };
   part.input = '{ "offset": 1, "path": "file.ts" }';
-  assert.equal(toolResult(messages, 1, call, previous).isError, false);
+  assert.equal(toolResult(messages, lastResult(messages), call, previous).isError, false);
   for (const value of ['{"offset":2,"path":"file.ts"}', '{']) {
     part.input = value;
-    assert.throws(() => toolResult(messages, 1, call, previous), /409/);
+    assert.throws(() => toolResult(messages, lastResult(messages), call, previous), /409/);
   }
 });
 
