@@ -111,9 +111,14 @@ descriptions or schema values start a new session on the next user turn.
 If OpenCode is killed, the private directories of its open sessions stay behind. The
 plugin removes any that are more than a week old when it opens a session.
 
-Title, generation and compaction requests run separately without tools. Parallel calls
-are handed to OpenCode one at a time. HTTP bridge settings for session files, tool-result
-folding and TOON do not apply.
+Title, generation and compaction requests run separately without tools. HTTP bridge
+settings for session files, tool-result folding and TOON do not apply.
+
+**Step limit.** `agy` sends parallel calls one at a time, so each one uses up one of an
+agent's `steps`. Raise that limit for agents that read many files at once. At the limit,
+OpenCode asks the model to finish without tools. The plugin passes that request on in the
+same ACP session and refuses further calls, so neither that step nor the next message
+loads the conversation again.
 
 **Repeated reads in summaries.** Set `nativeCompactReads` to `true` in the native
 plugin's `options` to suggest targeted reads and shorten repeated file output in

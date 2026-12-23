@@ -373,6 +373,109 @@ for (const lost of ["plugin reload", "process expiry"]) {
   });
 }
 
+// OpenCode 2.6.7 appends this to the request, not to the history, when an agent reaches its `steps`.
+const lastStep = (text = "This is your last step: tools won't run. Reply with what you did, what's left, and what to do next.") =>
+  assistant(text);
+const inits = (events) => events().filter((e) => e === "init").length;
+
+for (const [size, value, prompts] of [["small", "SYNTHETIC_OK", 1], ["large", "x".repeat(12000) + "SYNTHETIC_LATE_RESULT", 2]]) {
+  test(`the step limit keeps the session with a ${size} result, and the next message reuses it`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    const req = { ...request([user(prompts === 1 ? "TOOL_TEST" : "SLOW_TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, call, value);
+    const answer = text(await stream(model, { ...req, prompt: [...req.prompt, lastStep()] }));
+    assert.equal(answer, prompts === 1 ? "ok" : "continued");
+    assert.ok(events().includes("last-step"));
+    assert.equal(events().filter((e) => e === "prompt").length, prompts);
+    req.prompt.push(assistant(answer), user("next"));
+    assert.equal(text(await stream(model, req)), "two");
+    assert.equal(inits(events), 1);
+    assert.equal(events().filter((e) => e === "last-step").length, 1);
+  });
+}
+
+for (const [version, note] of [["2.6", undefined], ["2.5", "CRITICAL - MAXIMUM STEPS REACHED\n\nThe maximum number of steps"]]) {
+  test(`the step limit of OpenCode ${version} also applies right after a user message`, async (t) => {
+    const { model, events } = await fixture(t);
+    await stream(model, request([user("FIRST_TEST")]));
+    const prompt = [user("FIRST_TEST"), assistant("one"), user("next")];
+    assert.equal(text(await stream(model, request([...prompt, lastStep(note)]))), "two");
+    assert.ok(events().includes("last-step"));
+    assert.equal(text(await stream(model, request([...prompt, assistant("two"), user("again")]))), "two");
+    assert.equal(inits(events), 1);
+  });
+}
+
+// A restart can cut a reply, and OpenCode resumes from it.
+test("a reply cut by a restart is not a step limit", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST"), assistant("Next, my last step")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  assert.ok(call, "tools must still run");
+  appendResult(req, call, "SYNTHETIC_OK");
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.equal(inits(events), 1);
+});
+
+test("parallel calls still queued at the step limit are refused, not offered", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("PARALLEL")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "ok");
+  const parts = await stream(model, { ...req, prompt: [...req.prompt, lastStep()] });
+  assert.ok(!parts.some((p) => p.type === "tool-call"));
+  assert.equal(text(parts), "partial");
+  assert.ok(events().includes("disabled"));
+});
+
+test("a paused prompt tells the model which parallel calls the step limit skipped", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("SERIAL SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+  appendResult(req, call, "x".repeat(12000) + "SYNTHETIC_LATE_RESULT");
+  const parts = await stream(model, { ...req, prompt: [...req.prompt, lastStep()] });
+  assert.ok(!parts.some((p) => p.type === "tool-call"));
+  assert.equal(text(parts), "continued");
+  assert.ok(events().includes("skipped") && events().includes("last-step"));
+  assert.equal(inits(events), 1);
+});
+
+test("on the last step only a tool the note names can run", async (t) => {
+  for (const [note, outcome] of [[undefined, "disabled"], ["This is your last step: only read will run. Call read now with your result.", "second-result"]]) {
+    const { model, events, sdk } = await fixture(t);
+    const req = { ...request([user("EAGER TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, call, "SYNTHETIC_OK");
+    const parts = await stream(model, { ...req, prompt: [...req.prompt, lastStep(note)] });
+    const again = parts.find((p) => p.type === "tool-call");
+    assert.equal(Boolean(again), outcome === "second-result");
+    if (again) {
+      appendResult(req, again, "SYNTHETIC_OK");
+      await stream(model, req);
+    } else {
+      // What follows a refused call comes from another model call, so it starts its own block.
+      assert.deepEqual(parts.filter((p) => p.type === "text-delta").map((p) => [p.id, p.delta]), [["1", "checking"], ["2", "ok"]]);
+    }
+    assert.ok(events().includes(outcome));
+    await sdk.close();
+  }
+});
+
+test("a lost process also gets the step limit, and later messages reuse the new one", { timeout: 6000 }, async (t) => {
+  const first = await fixture(t);
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  const call = (await stream(first.model, req)).find((p) => p.type === "tool-call");
+  await first.sdk.close();
+  const { model, events } = await fixture(t);
+  appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+  assert.equal(text(await stream(model, { ...req, prompt: [...req.prompt, lastStep()] })), "continued");
+  assert.ok(events().includes("rebuilt") && events().includes("last-step"));
+  req.prompt.push(assistant("continued"), user("next"));
+  assert.equal(text(await stream(model, req)), "two");
+  assert.equal(inits(events), 1);
+});
+
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
   const usages = [];

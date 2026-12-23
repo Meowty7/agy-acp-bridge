@@ -69,6 +69,20 @@ export function toolResult(messages, index, call, previous) {
   return { content, isError: /^(error-|execution-denied)/.test(part.output.type) };
 }
 
+// At an agent's step limit OpenCode ends the request with this note, but never adds it to the history.
+// A reply cut by a restart can also come last, so check the text. The first form is from OpenCode 2.5.
+const lastStepNote = /^(?:CRITICAL - MAXIMUM STEPS REACHED|This is your last step: (?:only (\S+) will run)?)/;
+
+function takeLastStep(messages) {
+  const { role, content } = messages.at(-1) ?? {};
+  const text = role === "assistant" && content.length === 1 && content[0].text;
+  const note = text && lastStepNote.exec(text);
+  if (!note) return;
+  messages.pop();
+  // agy does keep it, so say when it stops applying.
+  return { text: `${text} Tools will work again after the next user message.`, tool: note[1] };
+}
+
 export function request(modelId, options, config = {}) {
   const headers = new Headers(options.headers);
   const effort = headers.get("x-agy-effort");
@@ -81,6 +95,7 @@ export function request(modelId, options, config = {}) {
   const key = kind === "primary" && sessionID;
   let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
+  const lastStep = key ? takeLastStep(messages) : undefined;
   const choice = options.toolChoice;
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
@@ -96,7 +111,7 @@ export function request(modelId, options, config = {}) {
   }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { modelId, kind, key, sessionID, system, messages, tools, config: digest([modelId, system, catalog], sortedKeys) };
+  return { modelId, kind, key, sessionID, system, messages, lastStep, tools, config: digest([modelId, system, catalog], sortedKeys) };
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.

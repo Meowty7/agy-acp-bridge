@@ -10,6 +10,10 @@ const update = (sessionUpdate, extra) =>
   out({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...extra } } });
 const text = (text) => update("agent_message_chunk", { content: { type: "text", text } });
 const pending = new Map();
+// OpenCode never stores the step limit note, so the session has to know when it stops applying.
+const logLastStep = (text) => {
+  if (/last step|MAXIMUM STEPS/.test(text)) log(text.includes("again after the next user message") ? "last-step" : "endless-limit");
+};
 const tokens = (inputTokens, cachedReadTokens, outputTokens) =>
   ({ inputTokens, cachedReadTokens, outputTokens, totalTokens: inputTokens + cachedReadTokens + outputTokens });
 let server, relay, pendingPrompt, cancelled, answered, unsent = [], serial = 0;
@@ -68,6 +72,8 @@ async function handle({ method, id, params }) {
     log("prompt");
     if (params.prompt.some((b) => b.type === "image")) log("image");
     if (input.includes("already ran")) log("rebuilt");
+    logLastStep(input);
+    if (input.includes("did not run")) log("skipped");
     if (input.includes("SYNTHETIC_LATE_RESULT")) {
       if (input.includes("SLOW_TOOL_TEST") && !input.includes("already ran")) throw new Error("Replayed original task");
       if (input.includes("SECOND_RESULT")) {
@@ -171,6 +177,12 @@ async function handle({ method, id, params }) {
       log("queued");
       const responses = await Promise.all(calls);
       if (input.includes("SLOW_TOOL_TEST")) return;
+      if (responses[1].content[0].text.includes("disabled")) {
+        log("disabled");
+        text("partial");
+        reply(id, { stopReason: "end_turn", usage: tokens(20, 100, 1) });
+        return;
+      }
       text(responses.every((r) => r.content[0].text === "ok") ? "done" : "bad");
     } else if (input.includes("LIVE_READS")) {
       for (let i = 0; i < 3; i++) {
@@ -209,6 +221,13 @@ async function handle({ method, id, params }) {
         // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
         if (!result && input.includes("WARN_TOOL_TEST")) return;
         log(result.content.some((p) => p.type === "image") ? "tool-image" : "tool-result");
+        logLastStep(result.content.map((p) => p.text).join(""));
+        if (input.includes("EAGER")) {
+          text("checking");
+          await permission("call_mcp_tool", { ServerName: server.name, ToolName: "read", Arguments: args });
+          const again = await mcp("tools/call", { name: "read", arguments: args });
+          log(again.isError ? "disabled" : "second-result");
+        }
         if (input.includes("RETRY_AGAIN")) {
           text("⚠ API error (attempt 1): RESOURCE_EXHAUSTED (code 429): PRIVATE_DETAIL\n");
         }
