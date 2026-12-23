@@ -34,6 +34,23 @@ jobs:
       - name: node tests
         run: node --test opencode/test/*.test.js
 
+  # OpenCode runs the plugin in its embedded Bun; users run the HTTP launcher with Node.
+  plugin-runtimes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        command: ["node --test", "npx --yes bun@1.4.4 test"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - run: ${{ matrix.command }} ./opencode/test/*.test.js
+
   macos-acp:
     runs-on: macos-latest
     timeout-minutes: 20

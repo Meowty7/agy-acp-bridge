@@ -8,7 +8,10 @@ const { test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 
 const fakePluginURL = pathToFileURL(path.join(__dirname, "fakes", "opencode-plugin.mjs")).href;
-if (typeof registerHooks === "function") {
+if (process.versions.bun) {
+  // Bun ignores Node's module hooks.
+  require("bun:test").mock.module("@opencode/plugin", () => require("./fakes/opencode-plugin.mjs"));
+} else if (typeof registerHooks === "function") {
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier === "@opencode/plugin") return { url: fakePluginURL, shortCircuit: true };
