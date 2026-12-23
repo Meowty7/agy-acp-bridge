@@ -7,10 +7,12 @@ The [default native provider](configuration.md#native-opencode-provider) impleme
 conversation owns a process. OpenCode's system instructions go in
 `_meta.antigravity.systemPrompt.append` when the ACP session opens.
 
-One ACP prompt can span several OpenCode steps. A private Node.js MCP relay waits while
-OpenCode checks permissions and runs a tool. The next step supplies the matching result
-to that same prompt. Context usage comes from the latest ACP occupancy update for each
-step. The final prompt totals can include the same cached prefix many times.
+One ACP prompt can span several OpenCode steps. A private MCP relay waits while
+OpenCode checks permissions and runs a tool. `agy` starts the relay with the Bun runtime
+embedded in OpenCode, or with Node.js when OpenCode's executable cannot run it. The next
+step supplies the matching result to that same prompt. Context usage comes from the
+latest ACP occupancy update for each step. The final prompt totals can include the same
+cached prefix many times.
 
 The rest of this guide describes the **HTTP bridge**, which shares a process across
 conversations and can persist session references across restarts.

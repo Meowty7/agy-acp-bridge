@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const SOCKET_ENV = "AGY_NATIVE_SOCKET";
 const CAPABILITY_ENV = "AGY_NATIVE_CAPABILITY";
@@ -12,9 +14,23 @@ const SERVER_VERSION = "1.0.0";
 
 const relayPath = fileURLToPath(new URL("./relay.mjs", import.meta.url));
 
-// OpenCode can be an embedded Bun executable, and agy wrappers can reset PATH.
-function relayCommand() {
-  const name = process.platform === "win32" ? "node.exe" : "node";
+// OpenCode embeds Bun, and BUN_BE_BUN makes its executable run the relay instead of the CLI.
+// An upgrade can delete the running version, so check it for every session. By then the
+// one on PATH is the new version. Use Node when neither can run the relay.
+async function relayRuntime() {
+  for (const command of process.versions.bun ? [process.execPath, onPath("opencode")] : []) {
+    try {
+      const env = { ...process.env, BUN_BE_BUN: "1" };
+      await promisify(execFile)(command, ["--revision"], { env, timeout: 5000, windowsHide: true });
+      return { command, env: [{ name: "BUN_BE_BUN", value: "1" }] };
+    } catch {}
+  }
+  return { command: onPath("node"), env: [] };
+}
+
+// agy wrappers can reset PATH, so look commands up before starting agy.
+function onPath(command) {
+  const name = process.platform === "win32" ? `${command}.exe` : command;
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     if (!path.isAbsolute(dir)) continue;
     const candidate = path.join(dir, name);
@@ -26,7 +42,7 @@ function relayCommand() {
       // Skip inaccessible entries, as an executable lookup would.
     }
   }
-  return "node"; // Some wrappers supply their own Node installation.
+  return command; // Some wrappers supply their own Node installation.
 }
 
 function endpointFor(directory, name) {
@@ -39,6 +55,7 @@ export async function openMcp({ directory, tools, onCall, onDisconnect }) {
   const name = "agynative" + crypto.randomBytes(6).toString("hex");
   const endpoint = endpointFor(directory, name);
   const capability = crypto.randomBytes(32).toString("hex");
+  const runtime = await relayRuntime();
 
   const inflight = new Map();
   const sockets = new Set();
@@ -216,11 +233,12 @@ export async function openMcp({ directory, tools, onCall, onDisconnect }) {
   return {
     server: {
       name,
-      command: relayCommand(),
+      command: runtime.command,
       args: [relayPath],
       env: [
         { name: SOCKET_ENV, value: endpoint },
         { name: CAPABILITY_ENV, value: capability },
+        ...runtime.env,
       ],
     },
     close,

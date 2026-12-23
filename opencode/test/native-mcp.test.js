@@ -97,11 +97,33 @@ async function opened(tools, onCall, onDisconnect) {
   return { directory, server, close };
 }
 
-test("returns a private ACP mcpServers entry for a node relay", async () => {
+// Makes this process look like OpenCode running from the given executable.
+function actAsOpenCode(t, execPath, PATH) {
+  const saved = { versions: process.versions, execPath: process.execPath, PATH: process.env.PATH };
+  const set = ({ versions, execPath, PATH }) => {
+    for (const [key, value] of Object.entries({ versions, execPath })) {
+      Object.defineProperty(process, key, { value, configurable: true, enumerable: true, writable: true });
+    }
+    process.env.PATH = PATH;
+  };
+  set({ versions: { ...process.versions, bun: "1.4.4" }, execPath, PATH });
+  t.after(() => set(saved));
+}
+
+// An OpenCode executable: a CLI that runs scripts with its own Bun when BUN_BE_BUN is set.
+function fakeOpenCode(directory, embedded = true) {
+  const file = path.join(directory, "opencode");
+  const run = `[ "$BUN_BE_BUN" = 1 ] || exit 1\n[ "$1" = --revision ] && exit 0\nexec "${process.execPath}" "$@"`;
+  fs.writeFileSync(file, `#!/bin/sh\n${embedded ? run : "exit 1"}\n`, { mode: 0o755 });
+  return file;
+}
+
+test("returns a private ACP mcpServers entry for the relay", async () => {
   const { directory, server, close } = await opened([]);
   try {
     assert.match(server.name, /^agynative[a-z0-9]{12}$/);
-    assert.match(path.basename(server.command), /^node(?:\.exe)?$/i);
+    if (process.versions.bun) assert.equal(server.command, process.execPath);
+    else assert.match(path.basename(server.command), /^node(?:\.exe)?$/i);
     assert.equal(server.args.length, 1);
     assert.ok(path.isAbsolute(server.args[0]), "relay path must be absolute");
     assert.equal(path.basename(server.args[0]), "relay.mjs");
@@ -155,6 +177,38 @@ test("the relay advertises OpenCode tools when an agy wrapper clears PATH", asyn
     client.kill();
   }
 });
+
+for (const [title, prepare] of [
+  ["inside OpenCode the relay runs on its embedded Bun and needs no Node", (running) => fakeOpenCode(running)],
+  // Homebrew deletes the running version when it upgrades OpenCode.
+  ["after an upgrade the relay runs on the new OpenCode in PATH", (running, bin) => fakeOpenCode(bin)],
+  ["the relay uses Node when no OpenCode executable can act as Bun", (running, bin) => {
+    fakeOpenCode(bin, false);
+    fs.symlinkSync(process.execPath, path.join(bin, "node"));
+    return path.join(bin, "node");
+  }],
+]) {
+  test(title, { skip: process.platform === "win32" }, async (t) => {
+    const [running, bin] = [tmpdir(), tmpdir()];
+    const expected = prepare(running, bin);
+    const bun = path.basename(expected) === "opencode" ? [{ name: "BUN_BE_BUN", value: "1" }] : [];
+    actAsOpenCode(t, path.join(running, "opencode"), bin);
+    const tools = [{ name: "read", inputSchema: { type: "object" } }];
+    const { directory, server, close } = await opened(tools);
+    t.after(() => {
+      close();
+      for (const dir of [directory, running, bin]) fs.rmSync(dir, { recursive: true, force: true });
+    });
+    assert.equal(server.command, expected);
+    assert.deepEqual(server.env.filter(({ name }) => name.startsWith("BUN")), bun);
+    const client = relayClient(server, { PATH: directory });
+    try {
+      assert.deepEqual((await client.call("tools/list", {})).result.tools, tools);
+    } finally {
+      client.kill();
+    }
+  });
+}
 
 test("tools/list advertises exactly the given tools, schemas intact", async () => {
   const tools = [
