@@ -6,6 +6,8 @@ import { LiveReads, recordReadMetrics } from "./reads.mjs";
 
 const aborted = () => new DOMException("Aborted", "AbortError");
 const safeError = (err) => err instanceof BridgeError || err?.name === "AbortError" ? err : new BridgeError();
+const toolCall = (toolName, args) =>
+  ({ type: "tool-call", toolName, toolCallId: randomUUID(), input: JSON.stringify(args) });
 const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 // agy reports API retries in the text stream. Never publish the diagnostic body.
@@ -179,7 +181,7 @@ class Session {
     if (this.closed || !this.running || this.priming) {
       return { isError: true, content: [{ type: "text", text: "Tools unavailable" }] };
     }
-    const call = { type: "tool-call", toolName: name, toolCallId: randomUUID(), input: JSON.stringify(args) };
+    const call = toolCall(name, args);
     return new Promise((resolve, reject) => {
       const cancel = () => this.close(aborted());
       signal.addEventListener("abort", cancel, { once: true });
@@ -220,6 +222,16 @@ class Session {
       item.resolve?.({ isError: true, content: [{ type: "text", text: "Prompt paused awaiting OpenCode." }] });
       return { call: item.call };
     });
+  }
+
+  // agy sends MCP calls one at a time. When the prompt is cancelled, it announces the
+  // ones it never sent as failed. Queue them too, or the model waits for their results.
+  queueUnsent({ sessionUpdate, status, name, rawInput }) {
+    if (sessionUpdate !== "tool_call" || status !== "failed" || name !== "call_mcp_tool") return;
+    const { ServerName, ToolName, Arguments: args = {} } = rawInput ?? {};
+    if (ServerName !== this.acp.mcp?.server.name || !this.tools.some((tool) => tool.name === ToolName)) return;
+    if (!args || typeof args !== "object" || Array.isArray(args)) return;
+    this.queue.push({ call: toolCall(ToolName, args) });
   }
 
   // OpenCode uses the last step's input + output as its context window. ACP's
@@ -267,6 +279,7 @@ class Session {
   }
 
   update(update) {
+    if (this.deferred && !this.closed) return this.queueUnsent(update);
     if (!this.running || this.closed) return;
     if (this.step) this.timeout(1800000);
     const text = update.content?.text;

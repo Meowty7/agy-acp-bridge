@@ -246,6 +246,29 @@ for (const revoke of [false, true]) {
   });
 }
 
+for (const revoke of [false, true]) {
+  test(`parallel tools agy had not sent before deferral still run (revoke=${revoke})`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t, {}, { toolHoldMs: 30 });
+    const req = { ...request([user("SERIAL SLOW_TOOL_TEST")]), tools: [read] };
+    const first = (await stream(model, req)).find((p) => p.type === "tool-call");
+    await waitEvent(events, "cancel");
+    appendResult(req, first, "SYNTHETIC_LATE_RESULT");
+    if (revoke) req.tools = [];
+    let parts = await stream(model, req);
+    if (!revoke) {
+      const second = parts.find((p) => p.type === "tool-call");
+      assert.ok(second, "unsent call lost after deferral");
+      assert.equal(second.toolName, "read");
+      assert.deepEqual(JSON.parse(second.input), { path: "second.txt" });
+      appendResult(req, second, "SECOND_RESULT");
+      parts = await stream(model, req);
+    }
+    assert.equal(text(parts), "continued");
+    assert.equal(events().includes("both-results"), !revoke);
+    assert.equal(events().filter((e) => e === "prompt").length, 2);
+  });
+}
+
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
   const usages = [];

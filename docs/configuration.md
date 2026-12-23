@@ -197,10 +197,10 @@ history, call ID, tool name and arguments.
 
 When a tool takes longer than 150 seconds, the plugin stops the ACP
 prompt before the three-minute MCP deadline. OpenCode keeps running the tool. The plugin
-waits up to another 30 minutes for the matching result. It passes any queued parallel
-calls to OpenCode one at a time, skipping tools that are no longer available. Once the
-last call finishes, the plugin sends the verified results in order in a new prompt in
-the same ACP session, without resubmitting the original task. Interrupting the turn
+waits up to another 30 minutes for the matching result. It passes the remaining parallel
+calls, including those `agy` had not sent yet, to OpenCode one at a time, skipping tools
+that are no longer available. Once the last call finishes, the plugin sends the verified
+results in order in a new prompt in the same ACP session, without resubmitting the original task. Interrupting the turn
 discards pending calls and results. In v0.4.0, the pending call expires after three minutes.
 
 An expired or mismatched call can return
