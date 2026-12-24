@@ -112,8 +112,34 @@ descriptions or schema values start a new session on the next user turn.
 If OpenCode is killed, the private directories of its open sessions stay behind. The
 plugin removes any that are more than a week old when it opens a session.
 
-Title, generation and compaction requests run separately without tools. HTTP bridge
-settings for session files, tool-result folding and TOON do not apply.
+Title and generation requests run separately without tools. HTTP bridge settings for session
+files, tool-result folding and TOON do not apply.
+
+**Summaries.** When OpenCode compacts a conversation, its open session writes the summary, without
+tools. That session has the whole conversation in the cache, so it reads only the last tool result
+and the request. In a test with 38,000 tokens of context, a summary took 9,000 new tokens instead of
+38,000. The conversation then continues from the summary in a new session.
+
+A summary needs a session of its own, which loads the whole conversation, in these cases:
+
+- OpenCode writes it in the background, because it leaves out the step in progress. Set
+  `"compaction": { "background": false }` in `opencode.json` to avoid it.
+- The process has already closed.
+- Another model writes it. To choose one, set for example
+  `"nativeCompactionModel": "gemini-4-hydrogen-low"` in the plugin's `options`, with the full ACP
+  model ID, including the effort suffix for models that have one. OpenCode still shows the
+  conversation's model in the summary.
+
+To choose the summary model for every provider, OpenCode has this top-level setting in
+`opencode.json`. Remove it to use each conversation's model again.
+
+```json
+{
+  "agents": {
+    "compaction": { "model": "antigravity-native/gemini-4-hydrogen#low" }
+  }
+}
+```
 
 **Step limit.** `agy` sends parallel calls one at a time, so each one uses up one of an
 agent's `steps`. Raise that limit for agents that read many files at once. At the limit,
@@ -127,6 +153,7 @@ OpenCode summaries. During each compaction the plugin compares numbered `read` r
 by path, line number and exact text. It replaces an unchanged range with a reference
 to the earlier read when the reference is shorter. Changed lines, truncation notices,
 errors and media stay in the summary input. Each summary starts with an empty index.
+This only applies to summaries written in a session of their own.
 OpenCode still runs every requested tool and retains its full result. The option is
 off by default.
 
@@ -176,38 +203,18 @@ turn, including titles and summaries. The plugin writes it to stderr and to
 | `ms` | Elapsed time, including tool waits. |
 | `repeatedLines`, `savedBytes` | With `nativeCompactReads`, matching lines in the summary input and the bytes removed before ACP chunking. |
 
-`segment=closed` marks a turn that was interrupted or failed. The log omits paths,
-identifiers and message text, and starts over at 1 MiB. Remove the option to disable it.
+`segment=closed` marks a turn that failed or was cut short by an interruption or a summary.
+The log omits paths, identifiers and message text, and starts over at 1 MiB. Remove the option
+to disable it.
 
 With live reads enabled, metrics also include `liveReads` and `liveBytes` for
 eligible results, `wouldSaveBytes` for the simulated reduction and `liveSavedBytes`
 for the bytes actually removed. In `observe`, `liveSavedBytes` stays at zero.
-The plugin then saves partial counts before a matching native summary
+The plugin then saves partial counts before a summary in another session
 (`segment=compaction`) and when a tool is deferred (`segment=deferred`), so one turn can
 produce several lines. Each reports only the additional counts. Sum `liveSavedBytes` and
 divide by the sum of `liveBytes` for the actual reduction. A tool awaiting its result has
 no read bytes yet. Byte counts exclude protocol overhead and do not measure billed tokens.
-
-For a separate summary model limited to this native provider, set
-`"nativeCompactionModel": "gemini-4-hydrogen-low"` in its plugin `options`.
-Use the full ACP model ID, including the effort suffix for models with variants.
-The plugin selects it only for explicit compaction requests. OpenCode can still
-display the original model in the summary metadata. Remove the option to follow
-OpenCode's choice again.
-
-For a project-wide override, OpenCode also supports this top-level setting in
-`opencode.json`:
-
-```json
-{
-  "agents": {
-    "compaction": { "model": "antigravity-native/gemini-4-hydrogen#low" }
-  }
-}
-```
-
-This setting applies across the project's sessions, including sessions on other
-providers. Remove the override to use each conversation's model for summaries again.
 
 **Tool results and interruptions.** Changes to system reminders or tool descriptions between
 steps do not invalidate a matching result. The plugin still checks the model, conversation

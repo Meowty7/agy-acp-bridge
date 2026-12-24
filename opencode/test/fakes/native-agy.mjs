@@ -249,7 +249,7 @@ async function handle({ method, id, params }) {
       const value = await mcp("tools/call", { name: "shell", arguments: { command: "sleep 30", description: "Wait for cancellation" } });
       log(value ? "unexpected-resume" : "cancelled-rpc");
       text("unexpected");
-    } else if (input.includes("TOOL_TEST")) {
+    } else if (server && input.includes("TOOL_TEST")) {
       if (input.includes("WARN_TOOL_TEST")) text("⚠ careful");
       const args = { path: "sample.txt" };
       if (await permission("run_command", {})) log("unsafe");

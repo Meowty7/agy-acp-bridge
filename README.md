@@ -103,7 +103,8 @@ To compact earlier and keep compactions short, add this to `opencode.json`:
   smaller ignore it and keep OpenCode's default.
 - `background: false` writes the summary when compaction is due and keeps about 15K recent
   tokens. Background summaries also keep everything that happened after the summary started.
-  In our HTTP tests this reloaded 60–190K tokens into a new agy session.
+  In our HTTP tests this reloaded 60–190K tokens into a new agy session. In native mode, a
+  background summary also reads the whole conversation again instead of using its cache.
 
 Both settings apply to every model in OpenCode. See OpenCode's
 [compaction settings](https://opencode.ai/docs/compaction/).

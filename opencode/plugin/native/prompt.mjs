@@ -119,9 +119,8 @@ export function request(modelId, options, config = {}) {
     config: digest([modelId, catalog], sortedKeys) };
 }
 
-// What changed between two system prompts, or undefined when most of it did.
-export function systemUpdate(before, after) {
-  if (before === after) return "";
+// The lines that changed between two system prompts, from the first difference to the last.
+export function systemChange(before, after) {
   const old = before.split("\n");
   const now = after.split("\n");
   const shared = Math.min(old.length, now.length);
@@ -130,21 +129,24 @@ export function systemUpdate(before, after) {
   let end = 0;
   while (end < shared - start && old.at(-1 - end) === now.at(-1 - end)) end++;
   const [removed, added] = [old, now].map((lines) => lines.slice(start, lines.length - end).join("\n").trim());
-  if (!removed && !added) return "";
-  if ((removed.length + added.length) * 2 > after.length) return;
+  return { removed, added };
+}
+
+export function systemUpdate({ removed, added }) {
   return "Your system instructions changed. Everything else in them still applies." +
     (removed && `\n\nThese lines no longer apply:\n${removed}`) +
     (added && `\n\nThese lines are new. Follow them from now on:\n${added}`);
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.
-export function continuation(previous, messages) {
-  const { length, history, answer } = previous;
+export function continuation({ length, history, answer, summary }, messages) {
   const reply = messages[length];
+  const known = () => digest(messages.slice(0, length)) === history;
+  // OpenCode asks again for a summary it could not use, without including that reply.
+  if (summary && reply?.role === "user") return known() ? messages.slice(length) : undefined;
   if (reply?.role !== "assistant" || messages[length + 1]?.role !== "user") return;
   const text = reply.content.filter((p) => p.type === "text").map((p) => p.text).join("");
-  if (digest(text.trim()) !== answer || digest(messages.slice(0, length)) !== history) return;
-  return messages.slice(length + 1);
+  return digest(text.trim()) === answer && known() ? messages.slice(length + 1) : undefined;
 }
 
 function readInput(assistant, result) {

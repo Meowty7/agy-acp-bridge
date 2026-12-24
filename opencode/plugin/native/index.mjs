@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Acp, BridgeError } from "./acp.mjs";
-import { continuation, digest, prompts, request, systemUpdate, toolResult } from "./prompt.mjs";
+import { continuation, digest, lastResult, prompts, request, systemChange, systemUpdate, toolResult } from "./prompt.mjs";
 import { LiveReads, recordReadMetrics } from "./reads.mjs";
 
 const aborted = () => new DOMException("Aborted", "AbortError");
@@ -308,23 +308,29 @@ class Session {
 
   // ACP permissions and MCP discovery share this array. A running prompt can lose
   // tools, but can only gain new tools or schemas when we open a fresh session.
-  restrictTools(tools) {
+  // Returns the queued calls that can no longer run.
+  restrictTools({ config, tools }) {
+    if (config === this.config) return [];
     const current = new Map(tools.map((tool) => [tool.name, tool.inputSchema]));
     const allowed = this.tools.filter((tool) =>
       current.has(tool.name) && isDeepStrictEqual(tool.inputSchema, current.get(tool.name)));
-    if (allowed.length === this.tools.length) return;
+    if (allowed.length === this.tools.length) return [];
     this.config = undefined;
     this.tools.splice(0, this.tools.length, ...allowed);
-    this.refuse((name) => allowed.some((tool) => tool.name === name), "Tool no longer available");
+    return this.refuse((name) => allowed.some((tool) => tool.name === name), "Tool no longer available");
   }
 
   // Leave what changed in the system prompt for the next model call, because opening another
   // session reloads the whole conversation. False when only a new session can bring the change.
   updateSystem(system) {
-    const change = systemUpdate(this.system, system);
-    // Between turns, a file that is still there means that agy does not run the hook.
-    if (change === undefined || (change && !this.acp.updateSent)) return false;
-    if (change) this.acp.updateSystem(change);
+    const change = systemChange(this.system, system);
+    const { removed, added } = change;
+    if ((removed.length + added.length) * 2 > system.length) return false;
+    if (removed || added) {
+      // Between turns, a file that is still there means that agy does not run the hook.
+      if (!this.acp.updateSent) return false;
+      this.acp.updateSystem(systemUpdate(change));
+    }
     this.system = system;
     return true;
   }
@@ -398,12 +404,15 @@ class Session {
     this.step = step;
     this.lastStep = input.lastStep;
     this.acp.refresh();
-    this.history = { length: input.messages.length, history: digest(input.messages) };
+    const summary = input.kind === "compaction";
+    this.history = { length: input.messages.length, history: digest(input.messages), summary };
     if (result) {
       this.parked.detach();
       this.parked = undefined;
       this.timeout(1800000);
-      for (const { type, text } of this.pendingDeltas) step.delta(type, text);
+      // The rest of the interrupted reply is not part of the summary.
+      if (summary) this.warnings.emit = () => {};
+      else for (const { type, text } of this.pendingDeltas) step.delta(type, text);
       this.pendingDeltas.length = 0;
       if (resultBytes(result) > maxResultBytes) this.counts.large++;
       // Inside a tool's output, the model could take a user's message for part of it.
@@ -417,7 +426,7 @@ class Session {
         if (this.lastStep) result = { ...result, content: [...result.content, { type: "text", text: this.lastStep.text }] };
         if (resultBytes(result) <= maxResultBytes) {
           this.queue.shift().resolve(result);
-          if (input.config !== this.config) this.restrictTools(input.tools);
+          this.restrictTools(input);
           this.offer();
           return;
         }
@@ -437,15 +446,14 @@ class Session {
         ...input.last.result,
       );
       this.deferred.arrived.push(...input.last.arrived);
-      if (input.config !== this.config) this.restrictTools(input.tools);
-      for (const { call } of this.refuseLastStep()) {
+      for (const { call } of [...this.restrictTools(input), ...this.refuseLastStep()]) {
         this.deferred.messages.push(userMessage(`The pending OpenCode tool ${call.toolName}(${call.input}) did not run.`));
       }
       if (this.queue.length) return this.offer();
       // The model asked for all these calls before the messages arrived.
       messages = [...this.deferred.messages, ...this.deferred.arrived];
       this.deferred = undefined;
-    }
+    } else this.restrictTools(input);
     if (this.lastStep) messages = [...messages, userMessage(this.lastStep.text)];
     const reused = Boolean(this.acp.id);
     const started = this.started;
@@ -453,10 +461,10 @@ class Session {
       this.timeout(60000);
       await this.acp.open(input.modelId, input.system + input.readRules, input.tools);
     }
-    const reads = this.compactReads && input.kind === "compaction"
+    const reads = this.compactReads && summary
       ? { repeatedLines: 0, savedBytes: 0 } : undefined;
     const turns = prompts(messages, reads);
-    this.reads = this.key && this.readDedup !== "off" ? new LiveReads(this.readDedup) : undefined;
+    this.reads = input.key && this.readDedup !== "off" ? new LiveReads(this.readDedup) : undefined;
     if (this.metrics) {
       const kind = ["primary", "compaction", "title", "generate"].includes(input.kind) ? input.kind : "other";
       // A deferred tool continues its turn in another prompt.
@@ -521,7 +529,7 @@ export function createNative(config = {}) {
 
   // An interrupted turn must not start again from the history when its tool finishes late.
   function discard(session, error) {
-    const call = session.queue[0]?.call;
+    const call = session.parked && session.queue[0]?.call;
     if (call) spent.set(session.key, call.toolCallId);
     return session.close(error);
   }
@@ -534,8 +542,36 @@ export function createNative(config = {}) {
     for (const session of others.slice(0, Math.max(0, idle.length - maxIdle))) session.close();
   }
 
+  // The open session already has the conversation to summarize, in the cache. A background summary
+  // leaves out the running step, so it does not match and gets a session of its own.
+  function openSummary(input) {
+    const session = sessions.get(input.sessionID);
+    if (!session || session.step || session.parkedError || session.modelId !== input.modelId) return;
+    const pending = session.queue[0];
+    const last = pending && lastResult(input.messages);
+    const messages = pending ? last?.arrived : continuation(session.history, input.messages);
+    const { added } = systemChange(session.system, input.system);
+    if (!messages?.length || added.length * 2 > input.system.length) return;
+    let result;
+    if (pending) {
+      try { result = toolResult(input.messages, last, pending.call, session.history); } catch { return; }
+      input.last = last;
+    }
+    // Plugins can add instructions for the summary to the system prompt. Models follow them best in the request.
+    if (added) {
+      const ask = messages.pop();
+      messages.push({ ...ask, content: [...ask.content, { type: "text", text: `\n\n${added}` }] });
+    }
+    session.report("closed");
+    return { session, messages, result };
+  }
+
   function acquire(input) {
-    if (input.kind === "compaction") sessions.get(input.sessionID)?.report("compaction");
+    if (input.kind === "compaction") {
+      const open = openSummary(input);
+      if (open) return open;
+      sessions.get(input.sessionID)?.report("compaction");
+    }
     const key = input.key || Symbol();
     const previous = sessions.get(key);
     if (previous?.step) throw new BridgeError(409, "Session already active");

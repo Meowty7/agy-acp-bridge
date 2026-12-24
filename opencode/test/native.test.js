@@ -617,6 +617,79 @@ test("a step that fails while taking a message can be retried", { timeout: 6000 
   assert.equal(inits(events), 2);
 });
 
+// OpenCode asks for a summary with the conversation as it is, plus one more user message.
+const summary = (req, message = "MID_TURN_SUMMARY") => ({ ...req,
+  headers: { ...req.headers, "X-Agy-Request-Kind": "compaction" }, prompt: [...req.prompt, user(message)] });
+
+for (const calls of ["", "PARALLEL INTERLEAVE", "SERIAL"]) {
+  test(`the open session writes the summary during a turn (${calls || "one call"})`, { timeout: 6000 }, async (t) => {
+    const { model, events } = await fixture(t);
+    const req = { ...request([user(`${calls} SLOW_TOOL_TEST`)]), tools: [read] };
+    req.prompt[0].content = rules;
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    if (calls.includes("INTERLEAVE")) await waitEvent(events, "queued");
+    appendResult(req, call, "SYNTHETIC_LATE_RESULT");
+    req.prompt[0].content = `${rules}MID_TURN_RULE`;
+    const parts = await stream(model, summary(req));
+    assert.equal(text(parts), "continued", "only the summary");
+    assert.ok(!parts.some((p) => p.type === "tool-call" || p.type === "reasoning-delta"));
+    assert.deepEqual(arrivals(events), ["LATE_RESULT MID_TURN MID_TURN"], "what a plugin adds follows the request");
+    assert.equal(events().includes("skipped"), calls !== "", "calls that never ran are named");
+    assert.equal(inits(events), 1);
+    // The summary replaces the history, so the conversation goes on in another session.
+    assert.equal(text(await stream(model, { ...request([user("checkpoint")]), tools: [read] })), "two");
+    assert.equal(inits(events), 2);
+  });
+}
+
+test("the open session writes the summary between turns, and its retry", async (t) => {
+  const { model, events } = await fixture(t, { NO_HOOKS: "1" });
+  const req = { ...request([user("FIRST_TEST")]), tools: [read] };
+  req.prompt[0].content = rules;
+  req.prompt.push(assistant(text(await stream(model, req))));
+  req.prompt[0].content = `${rules}MID_TURN_RULE`;
+  const first = summary(req);
+  assert.equal(text(await stream(model, first)), "two");
+  // OpenCode asks again, without the first reply, when it did not follow the format.
+  const retry = await stream(model, summary(first, "MID_TURN_RETRY TOOL_TEST"));
+  assert.deepEqual(arrivals(events), ["MID_TURN MID_TURN", "MID_TURN MID_TURN"]);
+  assert.equal(text(retry), "denied", "no tool runs during a summary");
+  assert.ok(!retry.some((p) => p.type === "tool-call"));
+  assert.equal(inits(events), 1);
+  await stream(model, { ...request([user("checkpoint")]), tools: [read] });
+  assert.equal(inits(events), 2);
+});
+
+test("a turn can go on after its summary is interrupted", { timeout: 6000 }, async (t) => {
+  const { model, events } = await fixture(t, { HOLD_CANCEL: "1" });
+  const req = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  appendResult(req, (await stream(model, req)).find((p) => p.type === "tool-call"), "SYNTHETIC_LATE_RESULT");
+  const ctl = new AbortController();
+  const pending = stream(model, { ...summary(req), abortSignal: ctl.signal });
+  await waitEvent(events, "cancel");
+  ctl.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(text(await stream(model, req)), "continued");
+  assert.ok(events().includes("rebuilt"));
+});
+
+for (const [reason, options, cut] of [
+  ["another model writes it", { nativeCompactionModel: "gemini-4-hydrogen-low" }],
+  ["it leaves out the running step", {}, 2],
+]) {
+  test(`a summary does not touch the open session when ${reason}`, async (t) => {
+    const { model, events } = await fixture(t, {}, options);
+    const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+    const call = (await stream(model, req)).find((p) => p.type === "tool-call");
+    appendResult(req, call, "SYNTHETIC_OK");
+    await stream(model, summary({ ...req, prompt: req.prompt.slice(0, cut) }, "next"));
+    assert.equal(inits(events), 2);
+    assert.ok(!events().includes("cancel"));
+    assert.equal(text(await stream(model, req)), "ok");
+    assert.equal(inits(events), 2);
+  });
+}
+
 async function twoReads(model, prompt) {
   const req = { ...request(prompt), tools: [read] };
   const usages = [];
@@ -1050,6 +1123,14 @@ test("nativeMetrics keeps one line per turn across a large result, a rebuild and
   const reloaded = await fixture(t, {}, { nativeMetrics: true });
   await stream(reloaded.model, req);
   assert.match(log(reloaded)[0], /tools=0 prompts=1 .* calls=1 input=30 cached=100 output=10 large=0 rebuilt=true$/);
+
+  const summarized = await fixture(t, {}, { nativeMetrics: true });
+  const long = { ...request([user("SLOW_TOOL_TEST")]), tools: [read] };
+  appendResult(long, (await stream(summarized.model, long)).find((p) => p.type === "tool-call"), "SYNTHETIC_LATE_RESULT");
+  await stream(summarized.model, summary(long));
+  assert.equal(log(summarized).length, 2);
+  assert.match(log(summarized)[0], /kind=primary reused=false tools=1 prompts=1 .* input=20 cached=100 output=1 .* segment=closed$/);
+  assert.match(log(summarized)[1], /kind=compaction reused=true tools=0 prompts=1 .* calls=1 input=30 cached=100 output=10 .* rebuilt=false$/);
 
   const stopped = await fixture(t, {}, { nativeMetrics: true });
   await stream(stopped.model, { ...request([user("SLOW_TOOL_TEST")]), tools: [read] });
