@@ -7,6 +7,12 @@ import { openMcp } from "./mcp.mjs";
 
 const agent = "agy-acp-bridge-lean";
 
+// agy takes a system prompt only when a session opens. A later change waits in a file for this
+// hook, which agy runs before every model call. The file is gone once the model has the change.
+const updateHook = process.platform === "win32"
+  ? "if exist update.json (type update.json & del update.json) else (echo {})"
+  : "cat update.json 2>/dev/null && rm update.json || echo '{}'";
+
 export class BridgeError extends Error {
   constructor(status = 502, message = status === 401
     ? "Sign in to Antigravity again: run agy in a terminal." : "agy ACP request failed") {
@@ -65,7 +71,8 @@ export class Acp {
     removeStale(root, /^session-\w{6}$/);
     removeStale(slots, /^agynative[0-9a-f]{12}$/);
     this.directory = mkdtempSync(join(tmpdir(), "agn-"));
-    const agents = join(this.directory, ".agents", "agents");
+    const settings = join(this.directory, ".agents");
+    const agents = join(settings, "agents");
     mkdirSync(agents, { recursive: true, mode: 0o700 });
     // By default agy adds the user's global skills and instructions for tools that OpenCode does not offer.
     writeFileSync(join(agents, `${agent}.md`),
@@ -73,6 +80,11 @@ export class Acp {
       "tools: []\nexcludeDefaultComponents: true\n---\n\nFollow the client's instructions and the conversation. " +
       "Never bypass access controls, permission checks, sandboxes or CAPTCHAs: report the block and stop.\n",
       { mode: 0o600 });
+    writeFileSync(join(settings, "hooks.json"), JSON.stringify({
+      "system-prompt": { PreInvocation: [{ type: "command", command: updateHook, timeout: 10 }] },
+    }), { mode: 0o600 });
+    this.updateFile = join(settings, "update.json");
+    this.updateSystem("");
     mkdirSync(root, { mode: 0o700, recursive: true });
     const cwd = this.cwd = mkdtempSync(join(root, "session-"));
     this.tools = tools;
@@ -121,6 +133,15 @@ export class Acp {
     if (result.models?.currentModelId !== modelId) {
       await this.rpc("session/set_model", { sessionId: this.id, modelId });
     }
+  }
+
+  updateSystem(text) {
+    const update = text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {};
+    writeFileSync(this.updateFile, JSON.stringify(update), { mode: 0o600 });
+  }
+
+  get updateSent() {
+    return !existsSync(this.updateFile);
   }
 
   write(message) {

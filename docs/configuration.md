@@ -95,8 +95,8 @@ Use `AGY_PROXY_AGY_TELEMETRY=off` to pass `--disable-telemetry` to `agy`. Native
 already separates request types. It does not need `turnHandling` or `hooksOnly`.
 
 Each active conversation has its own process. The plugin reuses it while the history,
-model, instructions and tools match. The idle timer resets after each completed reply
-and defaults to ten minutes. After expiry, a restart or a history change, the plugin
+model and tools match and most of the system prompt stays the same. The idle timer resets
+after each completed reply and defaults to ten minutes. After expiry, a restart or a history change, the plugin
 loads the history supplied by OpenCode.
 
 Set `"options": { "native": true, "nativeIdleMinutes": 30 }` to keep
@@ -230,6 +230,14 @@ discards pending calls and results. In v0.4.0, the pending call expires after th
 A message sent during a turn, a background result or a system update reaches the model with the
 next tool result. The plugin sends them in a new prompt in the same ACP session, after the
 results of any parallel calls still pending. The conversation stays in the cache.
+
+**System prompt changes.** `agy` takes a system prompt only when an ACP session opens, and opening
+one loads the whole conversation again. When a few lines change, as with the memory reminder that the
+Engram plugin adds and removes, the plugin keeps the session and sends the model only those lines. It
+does so with a `PreInvocation` hook of `agy`, in the private folder that the plugin creates for each
+session. A change made during a turn waits for your next message. If the changed lines add up to more
+than half of the system prompt, a tool changes or `agy` does not run the hook, that message opens
+another session.
 
 If the process is gone when a result arrives, the plugin opens another one with the history
 from OpenCode and asks the model to continue without repeating finished calls. This happens

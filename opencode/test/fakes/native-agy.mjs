@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -29,6 +29,19 @@ function receive(msg) {
   pending.delete(msg.id);
 }
 const mcp = (method, params) => rpc((msg) => relay.stdin.write(JSON.stringify(msg) + "\n"), method, params);
+// agy runs this before every model call, in the folder of hooks.json.
+function beforeModelCall() {
+  if (process.env.NO_HOOKS) return;
+  for (const { PreInvocation } of Object.values(JSON.parse(readFileSync(".agents/hooks.json", "utf8")))) {
+    for (const { command } of PreInvocation) {
+      const { injectSteps = [] } = JSON.parse(execSync(command, { cwd: ".agents", encoding: "utf8" }));
+      for (const { systemMessage } of injectSteps) {
+        const [intro, ...changes] = systemMessage.systemMessage.split("\n\n");
+        log(intro.includes("still applies") ? `update: ${changes.join(" ").replaceAll("\n", " ")}` : "bad-update");
+      }
+    }
+  }
+}
 async function permission(name, rawInput) {
   const result = await rpc(out, "session/request_permission", {
     sessionId, toolCall: { name, rawInput },
@@ -79,6 +92,7 @@ async function handle({ method, id, params }) {
       log(blocks.match(/LATE_RESULT|SECOND_RESULT|IMAGE|MID_TURN/g).join(" "));
     }
     logLastStep(input);
+    beforeModelCall();
     if (input.includes("did not run")) log("skipped");
     if (input.includes("SYNTHETIC_LATE_RESULT")) {
       if (input.includes("SLOW_TOOL_TEST") && !input.includes("already ran")) throw new Error("Replayed original task");
@@ -246,6 +260,7 @@ async function handle({ method, id, params }) {
       } else {
         answered = mcp("tools/call", { name: "read", arguments: args });
         const result = await answered;
+        beforeModelCall();
         if (input.includes("SLOW_TOOL_TEST") && result?.isError) return;
         // A rejected MCP call can arrive before session/cancel on the separate ACP pipe.
         if (!result && input.includes("WARN_TOOL_TEST")) return;

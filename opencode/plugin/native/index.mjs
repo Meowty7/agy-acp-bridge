@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Acp, BridgeError } from "./acp.mjs";
-import { continuation, digest, prompts, request, toolResult } from "./prompt.mjs";
+import { continuation, digest, prompts, request, systemUpdate, toolResult } from "./prompt.mjs";
 import { LiveReads, recordReadMetrics } from "./reads.mjs";
 
 const aborted = () => new DOMException("Aborted", "AbortError");
@@ -139,6 +139,7 @@ class Session {
   constructor(config, input, release) {
     this.release = release;
     this.config = input.config;
+    this.system = input.system;
     this.modelId = input.modelId;
     this.tools = input.tools;
     this.key = input.key;
@@ -317,6 +318,17 @@ class Session {
     this.refuse((name) => allowed.some((tool) => tool.name === name), "Tool no longer available");
   }
 
+  // Leave what changed in the system prompt for the next model call, because opening another
+  // session reloads the whole conversation. False when only a new session can bring the change.
+  updateSystem(system) {
+    const change = systemUpdate(this.system, system);
+    // Between turns, a file that is still there means that agy does not run the hook.
+    if (change === undefined || (change && !this.acp.updateSent)) return false;
+    if (change) this.acp.updateSystem(change);
+    this.system = system;
+    return true;
+  }
+
   update(update) {
     if (this.deferred && !this.closed) return this.queueUnsent(update);
     if (!this.running || this.closed) return;
@@ -439,7 +451,7 @@ class Session {
     const started = this.started;
     if (!reused) {
       this.timeout(60000);
-      await this.acp.open(input.modelId, input.system, input.tools);
+      await this.acp.open(input.modelId, input.system + input.readRules, input.tools);
     }
     const reads = this.compactReads && input.kind === "compaction"
       ? { repeatedLines: 0, savedBytes: 0 } : undefined;
@@ -556,7 +568,7 @@ export function createNative(config = {}) {
         (input.lastStep ? "" : " Continue the task from the last result without repeating them."))];
     } else if (previous && previous.config === input.config && !previous.parked) {
       const next = continuation(previous.history, messages);
-      if (next) return { session: previous, messages: next };
+      if (next && previous.updateSystem(input.system)) return { session: previous, messages: next };
     }
     previous?.close();
     const session = new Session(config, input, (done) => {

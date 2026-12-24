@@ -133,15 +133,17 @@ test("opt-in read guidance follows the available tools on primary requests only"
   const { request } = await native;
   const options = { prompt: [{ role: "system", content: "keep" }], headers: { "x-agy-session-id": "local" },
     tools: [{ type: "function", name: "read" }] };
-  assert.equal(request("model", options).system, "keep");
+  assert.equal(request("model", options).readRules, "");
   const config = { nativeCompactReads: true };
   const guided = request("model", options, config);
-  assert.match(guided.system, /^keep[\s\S]*overlap/);
-  assert.doesNotMatch(guided.system, /grep/);
+  // The plugin compares only OpenCode's own text when the system prompt changes.
+  assert.equal(guided.system, "keep");
+  assert.match(guided.readRules, /overlap/);
+  assert.doesNotMatch(guided.readRules, /grep/);
   options.tools.push({ type: "function", name: "grep" });
-  assert.match(request("model", options, config).system, /look-around/);
+  assert.match(request("model", options, config).readRules, /look-around/);
   options.headers["x-agy-request-kind"] = "compaction";
-  assert.equal(request("model", options, config).system, "keep");
+  assert.equal(request("model", options, config).readRules, "");
 });
 
 test("the native summary model overrides the primary effort only for explicit compaction", async () => {
@@ -239,10 +241,10 @@ test("live read keeps other tools, failures, media, ambiguous and oversized resu
 test("live read recovery instructions only accompany adaptive read tools", async () => {
   const { request } = await native;
   const options = { prompt: [], headers: { "x-agy-session-id": "local" }, tools: [{ type: "function", name: "read" }] };
-  assert.equal(request("model", options, { nativeReadDedup: "observe" }).system, "");
-  assert.match(request("model", options, { nativeReadDedup: "adaptive" }).system, /request the same range again/i);
+  assert.equal(request("model", options, { nativeReadDedup: "observe" }).readRules, "");
+  assert.match(request("model", options, { nativeReadDedup: "adaptive" }).readRules, /request the same range again/i);
   options.toolChoice = { type: "none" };
-  assert.equal(request("model", options, { nativeReadDedup: "adaptive" }).system, "");
+  assert.equal(request("model", options, { nativeReadDedup: "adaptive" }).readRules, "");
 });
 
 test("live read falls back to full text after expiry, capacity, context reset or concurrent requests", async () => {

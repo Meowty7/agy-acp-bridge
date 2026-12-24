@@ -126,6 +126,49 @@ test("tool and schema key order do not restart ACP, but changes to their meaning
   }
 });
 
+const rules = `SYSTEM_MARK\n${"Rule\n".repeat(60)}`;
+const updates = (events) => events().filter((e) => /^(bad-)?update/.test(e));
+const added = (line) => `These lines are new. Follow them from now on: ${line}`;
+const removed = (line) => `These lines no longer apply: ${line}`;
+
+test("a small change in the system prompt reaches the open session", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = request([user("FIRST_TEST")]);
+  for (const line of ["", "REMINDER\n", "REMINDER\n", "OTHER\n", "", "\n"]) {
+    req.prompt[0].content = `${rules}${line}Last line`;
+    req.prompt.push(assistant(text(await stream(model, req))), user("next"));
+  }
+  assert.deepEqual(updates(events), [`update: ${added("REMINDER")}`,
+    `update: ${removed("REMINDER")} ${added("OTHER")}`, `update: ${removed("OTHER")}`]);
+  assert.equal(inits(events), 1);
+  assert.ok(!events().includes("duplicated-system"));
+});
+
+// Next to a tool result, models ignore the change or take it for part of that result.
+test("a system prompt change during a turn waits for the next message", async (t) => {
+  const { model, events } = await fixture(t);
+  const req = { ...request([user("TOOL_TEST")]), tools: [read] };
+  req.prompt[0].content = rules;
+  appendResult(req, (await stream(model, req)).find((p) => p.type === "tool-call"), "SYNTHETIC_OK");
+  req.prompt[0].content = `${rules}REMINDER`;
+  assert.equal(text(await stream(model, req)), "ok");
+  assert.deepEqual(updates(events), []);
+  req.prompt.push(assistant("ok"), user("next"));
+  assert.equal(text(await stream(model, req)), "two");
+  assert.deepEqual(updates(events), [`update: ${added("REMINDER")}`]);
+  assert.equal(inits(events), 1);
+});
+
+test("a system prompt change opens another session when agy does not run hooks", async (t) => {
+  const { model, events } = await fixture(t, { NO_HOOKS: "1" });
+  const req = request([user("FIRST_TEST")]);
+  for (const [line, sessions] of [["", 1], ["", 1], ["REMINDER", 2], ["REMINDER", 2]]) {
+    req.prompt[0].content = rules + line;
+    req.prompt.push(assistant(text(await stream(model, req))), user("next"));
+    assert.equal(inits(events), sessions);
+  }
+});
+
 test("native tool calls resume the original ACP prompt with text and media", async (t) => {
   const { model, events } = await fixture(t);
   const req = { ...request([user("TOOL_TEST")]), tools: [read] };

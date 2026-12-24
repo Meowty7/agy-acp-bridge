@@ -95,7 +95,7 @@ export function request(modelId, options, config = {}) {
   if (kind === "compaction" && config.nativeCompactionModel) modelId = config.nativeCompactionModel;
   const sessionID = headers.get("x-agy-session-id") || headers.get("x-opencode-session-id");
   const key = kind === "primary" && sessionID;
-  let system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const system = options.prompt.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const messages = options.prompt.filter((m) => m.role !== "system");
   const lastStep = key ? takeLastStep(messages) : undefined;
   const last = key ? lastResult(messages) : undefined;
@@ -103,19 +103,38 @@ export function request(modelId, options, config = {}) {
   const tools = !key || choice?.type === "none" ? [] : (options.tools ?? [])
     .filter((t) => t.type === "function" && (choice?.type !== "tool" || t.name === choice.toolName))
     .map(({ name, description = "", inputSchema }) => ({ name, description, inputSchema }));
+  let readRules = "";
   if (config.nativeCompactReads === true && tools.some((t) => t.name === "read")) {
-    system += "\n\nUse targeted reads. Avoid overlapping ranges already in context unless the file may have changed or verification is needed.";
+    readRules += "\n\nUse targeted reads. Avoid overlapping ranges already in context unless the file may have changed or verification is needed.";
     if (tools.some((t) => t.name === "grep")) {
-      system += " Use grep to locate relevant lines first. Its regex syntax excludes look-around and backreferences.";
+      readRules += " Use grep to locate relevant lines first. Its regex syntax excludes look-around and backreferences.";
     }
   }
   if (config.nativeReadDedup === "adaptive" && tools.some((t) => t.name === "read")) {
-    system += "\n\nA read may reference unchanged lines shown earlier. If you need the full text, request the same range again.";
+    readRules += "\n\nA read may reference unchanged lines shown earlier. If you need the full text, request the same range again.";
   }
   // Discovery order can change between turns. Keep the original order on the wire.
   const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { modelId, kind, key, sessionID, system, messages, last, lastStep, tools,
-    config: digest([modelId, system, catalog], sortedKeys) };
+  return { modelId, kind, key, sessionID, system, readRules, messages, last, lastStep, tools,
+    config: digest([modelId, catalog], sortedKeys) };
+}
+
+// What changed between two system prompts, or undefined when most of it did.
+export function systemUpdate(before, after) {
+  if (before === after) return "";
+  const old = before.split("\n");
+  const now = after.split("\n");
+  const shared = Math.min(old.length, now.length);
+  let start = 0;
+  while (start < shared && old[start] === now[start]) start++;
+  let end = 0;
+  while (end < shared - start && old.at(-1 - end) === now.at(-1 - end)) end++;
+  const [removed, added] = [old, now].map((lines) => lines.slice(start, lines.length - end).join("\n").trim());
+  if (!removed && !added) return "";
+  if ((removed.length + added.length) * 2 > after.length) return;
+  return "Your system instructions changed. Everything else in them still applies." +
+    (removed && `\n\nThese lines no longer apply:\n${removed}`) +
+    (added && `\n\nThese lines are new. Follow them from now on:\n${added}`);
 }
 
 // Ignore provider metadata and hidden reasoning when comparing the persisted assistant reply.
